@@ -91,7 +91,7 @@ class SoilParams:
     MM_min: np.ndarray           # molar mass per mineral [g/mol-conv]
     min_st: np.ndarray           # stoichiometry [Ca, Mg, K, Na, Al, Si, Fe] per mineral
     K_sp: np.ndarray             # solubility product per mineral
-    diss_f: float                # per-experiment dissolution scaling [-]
+    diss_f: np.ndarray           # dissolution scaling per mineral [-] (a scalar input is broadcast)
     # --- rock geometry ----------------------------------------------------
     rho_rock: float
     a: float                     # fractal prefactor, refined from measured SSA

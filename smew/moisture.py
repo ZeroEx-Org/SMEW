@@ -15,7 +15,7 @@ _NO_TEMP = np.empty(0, dtype=np.float64)
 
 @njit
 def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
-                     temp_soil=_NO_TEMP, freeze_on=False, n_in=-1.0):
+                     temp_soil=_NO_TEMP, freeze_on=False, n_in=-1.0, Ks_mult=1.0):
     """Laio-type bucket water balance.
 
     k_v [g/m2] : full-canopy biomass. A scalar, or one value per step (a crop
@@ -23,6 +23,8 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
         canopy cover that splits ET0 into transpiration and evaporation.
     n_in : porosity [-] to use instead of the texture-class value, e.g. from a
         measured bulk density (1 - rho_b/rho_s). <= 0 (default) keeps the class value.
+    Ks_mult : multiplier on the class saturated conductivity K_s (pedotransfer
+        uncertainty, Isometric module v1.0 Table 4: x 0.2-5). 1.0 (default) is exact.
 
     FREEZING (P4). With `freeze_on` and a `temp_soil` series of the same length
     as the forcing, evaporation, transpiration and leakage are all set to zero
@@ -68,6 +70,7 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
     [s_h, s_w, s_i, b, K_s, n] = smew.soil_const(soil)       
     if n_in > 0:
         n = n_in
+    K_s = K_s*Ks_mult
     kv = k_v*np.ones(len(v))     # scalar or per-step full-canopy biomass [g/m2]
     
     # Initialization

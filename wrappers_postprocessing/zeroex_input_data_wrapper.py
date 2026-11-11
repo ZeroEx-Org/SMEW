@@ -408,7 +408,7 @@ def read_input_data(project_name, value_col):
 def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
              freeze_on=False, rain=None, sec_phases=(), fe_mode="tracer",
              carb_scheme="legacy", sec_A_seed=None, crops=None, porosity=None,
-             forcing=None, K_CEC=None, co2_air=None):
+             forcing=None, K_CEC=None, co2_air=None, keyword_add=1, Ks_mult=1.0):
     """Run the full SMEW pipeline for a project data sheet.
 
     interpolate_frozen : rewrite the 13 series listed below across frozen steps.
@@ -442,6 +442,9 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     co2_air : soil-air CO2 [mol-conv/l of air], the run-mean target of the respiration
         closure, e.g. from uncertainty.porewater.co2_from_alkalinity. None (default)
         keeps 10 x atmospheric.
+    keyword_add : 1 (default) balances background solute losses, 0 switches it off
+        (a structural variant: it changes the counterfactual).
+    Ks_mult : multiplier on the texture-class saturated conductivity (default 1).
     porosity : None (default) keeps the texture-class value from soil_const;
         "measured" uses 1 - rho_bulk/rho_s (rho_s from an optional `rho_s` sheet
         row, default 2.65 g/cm3); a number is used as is.
@@ -484,7 +487,7 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     keyword_wb = 1 # 1 = varying soil moisture. 0 = constant soil moisture
 
     #background inputs of cations and anions
-    keyword_add = 1 # 1 = balance background losses. 0 = no addition
+    # keyword_add (argument): 1 = balance background losses, 0 = no addition
 
     # ---------------------------------------- #
     # HYDROCLIMATE AND WATER BALANCE
@@ -561,7 +564,7 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     #moisture balance (I, Q [m], L, T, E [m/d])
     [s, s_w, s_i, I, L, T, E, Q, Irr, n] = smew.moisture_balance(
         rain, data_in.Zr, data_in.soil, ET0, v, k_v, keyword_wb, s_in,
-        t_end, dt, temp_soil, freeze_on, -1.0 if n_in is None else n_in)
+        t_end, dt, temp_soil, freeze_on, -1.0 if n_in is None else n_in, float(Ks_mult))
 
     # Set soil moisture to (almost) zero at negative soil temperatures = freezing
     #

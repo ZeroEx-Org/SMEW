@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Stage 3: the SMEW parameter space and the mapping from a point in it to a run.
+
+    space = ParameterSpace.load("uncertainty/spaces/smew_fg_2024.yaml")
+    space.table()                       # every factor: category, scope, range, source
+    problem = space.morris_problem()    # names, [0, 1] bounds, groups (for Morris/Sobol)
+    b = SmewInputBuilder(space, soil_draws, pw_draws, climate_forcing, base_input)
+    inp, kw = b.run_inputs(space.values(u), unit, variant="V0_baseline")
+    data = run_SMEW(unit, inp, **kw)
+
+Every factor lives on u in [0, 1): uniform and log-uniform factors map to their range,
+"draw" factors to a position in a table of data draws ordered along one axis (soil: first
+principal component of the exchanger and pH; porewater: alkalinity), so neighbouring u give
+neighbouring states and elementary effects mean something. Morris groups (soil_state,
+porewater, climate_water) move together.
+"""
+from __future__ import annotations
+
+import pathlib
+
+import numpy as np
+import pandas as pd
+import yaml
+
+from uncertainty.initial_state import smew_initial_state
+from uncertainty.porewater import co2_from_alkalinity
+
+OM_TO_OC = 2.25            # FG OM/OC ratio of means (vault §2.7.9); SOC% = OM[g/kg] / 10 / 2.25
+
+
+class ParameterSpace:
+    def __init__(self, spec):
+        self.spec = spec
+        self.name = spec["name"]
+        self.ph_method = spec.get("ph_method", "CaCl2")
+        self.factors = spec["factors"]
+        self.fixed = spec.get("fixed", {})
+        self.variants = spec.get("variants", {"V0_baseline": {}})
+        self.names = list(self.factors)
+
+    @classmethod
+    def load(cls, path):
+        with open(path) as fh:
+            return cls(yaml.safe_load(fh))
+
+    def bounds(self, name):
+        f = self.factors[name]
+        if "ranges" in f:
+            return tuple(f["ranges"][self.ph_method])
+        return (f.get("lo"), f.get("hi"))
+
+    def value(self, name, u):
+        """Map u in [0, 1) to the factor's value (draw factors stay as u)."""
+        f = self.factors[name]
+        if not 0.0 <= u <= 1.0:
+            raise ValueError(f"{name}: u = {u} outside [0, 1]")
+        if f["dist"] == "draw":
+            return float(u)
+        lo, hi = self.bounds(name)
+        if f["dist"] == "uniform":
+            return lo + u * (hi - lo)
+        if f["dist"] == "loguniform":
+            return float(np.exp(np.log(lo) + u * (np.log(hi) - np.log(lo))))
+        raise ValueError(f"{name}: unknown dist {f['dist']!r}")
+
+    def values(self, u):
+        """u: mapping name -> u, or a sequence in self.names order."""
+        if not isinstance(u, dict):
+            u = dict(zip(self.names, u))
+        return {n: self.value(n, u[n]) for n in self.names}
+
+    def midpoint(self):
+        return {n: 0.5 for n in self.names}
+
+    def morris_problem(self):
+        groups = [self.factors[n].get("group", n) for n in self.names]
+        return dict(num_vars=len(self.names), names=list(self.names),
+                    bounds=[[0.0, 1.0]] * len(self.names), groups=groups)
+
+    def table(self):
+        rows = []
+        for n in self.names:
+            f = self.factors[n]
+            lo, hi = self.bounds(n) if f["dist"] != "draw" else (None, None)
+            rows.append(dict(factor=n, category=f["category"], scope=f["scope"], dist=f["dist"],
+                             lo=lo, hi=hi, unit=f.get("unit", ""), group=f.get("group", n),
+                             source=f.get("source", "")))
+        return pd.DataFrame(rows)
+
+
+def _pc1_order(d):
+    """Iterations of one Unit's draws ordered along their first principal component
+    (standardised pH and exchanger fractions), signed so that pH increases with u."""
+    cec = d["Ca"] + d["Mg"] + d["K"] + d["H_Al"]
+    X = np.column_stack([d["pH"], d["Ca"] / cec, d["Mg"] / cec, d["K"] / cec,
+                         (d["H_Al"] - d["Al"]) / cec, d["CEC7"]])
+    sd = X.std(axis=0)
+    Z = (X - X.mean(axis=0)) / np.where(sd > 0, sd, 1.0)
+    _, _, vt = np.linalg.svd(Z, full_matrices=False)
+    score = Z @ vt[0]
+    if np.corrcoef(score, d["pH"])[0, 1] < 0:
+        score = -score
+    return d["iteration"].to_numpy()[np.argsort(score, kind="stable")]
+
+
+class SmewInputBuilder:
+    """Turns factor values into (input_data, run_SMEW kwargs) for one Unit.
+
+    soil_draws : HierarchicalBootstrap.draw() of the deployment (all Units incl. the control).
+    pw_draws   : ControlPorewater.draw().
+    climate    : uncertainty.ClimateForcing of the farm (forcing is rebuilt per climate draw,
+                 with the gap-fill errors switched off: they are MC terms, not SA factors).
+    base_input : read_input_data(...) dict for the farm (climate rows, PSD, etc.).
+    """
+
+    def __init__(self, space, soil_draws, pw_draws, climate, base_input, dt=1 / 144):
+        self.space, self.climate, self.dt = space, climate, dt
+        self.base = dict(base_input)
+        self.soil = {u: g.set_index("iteration") for u, g in soil_draws.groupby("unit")}
+        self.order = {u: _pc1_order(g) for u, g in soil_draws.groupby("unit")}
+        self.pw = pw_draws.reset_index(drop=True)
+        self.pw_order = np.argsort(self.pw["Alk"].to_numpy(), kind="stable")
+        self._forcing = {}
+
+    @staticmethod
+    def _pick(order, u):
+        return order[min(int(u * len(order)), len(order) - 1)]
+
+    def forcing(self, v):
+        key = tuple(round(v[k], 12) for k in ("rain_mult", "dT", "et0_mult", "tsoil_off"))
+        if key not in self._forcing:
+            start, end = self.space.spec["n_years_forcing"]
+            p = dict(rain_mult=v["rain_mult"], dT=v["dT"], et0_mult=v["et0_mult"],
+                     tsoil_off=v["tsoil_off"], dT_fill=0.0, rain_fill_sd=0.0, rain_fill_z=[0.0] * 120)
+            if len(self._forcing) > 64:
+                self._forcing.clear()
+            self._forcing[key] = self.climate.smew_forcing(start, end, dt=self.dt,
+                                                           Zr=self.space.fixed["Zr"]["value"], params=p)
+        return self._forcing[key]
+
+    def run_inputs(self, v, unit, variant="V0_baseline"):
+        sp, fx = self.space, self.space.fixed
+        var = sp.variants[variant] or {}
+        forcing = self.forcing(v)
+        T_K = float(np.mean(forcing["temp_soil"])) + 273.15
+        soil = self.soil[unit].loc[self._pick(self.order[unit], v["soil_draw"])].to_dict()
+        ctl_u = sp.spec["control_unit"]
+        ctl = self.soil[ctl_u].loc[self._pick(self.order[ctl_u], v["soil_draw"])]
+        pw = self.pw.iloc[self._pick(self.pw_order, v["porewater_draw"])]
+        # one farm CO2 (decision 34): control porewater at the control Unit's solution pH
+        co2_air, ppm = co2_from_alkalinity(pw["Alk"], ctl["pH"] - v["ph_offset"], T_K)
+        st = smew_initial_state(soil, pw, sp.ph_method, T_K, v["rho_bulk"],
+                                cec_fraction=v["cec_fraction"], co2_air=float(co2_air),
+                                ph_offset=v["ph_offset"],
+                                table_soil=fx["K_table_group"]["value"])
+        fixed = dict({k: f["value"] for k, f in fx.items() if "value" in f}, **(var.get("fixed") or {}))
+        mineral = list(fixed["mineral"])
+        diss = [v["diss_f_glass"] if m != "forsterite" else v["diss_f_forsterite"] for m in mineral]
+        y = fx["soy_yield_kg_ha"]["value"][unit] / 10.0               # kg/ha -> g/m2
+        crops = [dict(sow=288.0 + v["sow_shift"], harvest=41.0,
+                      k_v=y * 0.87 / v["harvest_index"], T_v=70.0 * v["T_v_mult"])]
+        inp = dict(self.base, **st["input_data"])
+        inp.update(soil=fixed["soil"], Zr=fixed["Zr"], rho_bulk=v["rho_bulk"],
+                   SOC_perc=soil["OM"] / 10.0 / OM_TO_OC, ADD=fixed["ADD"],
+                   M_rock_in=fixed["M_rock_in"], t_app=v["t_app"], mineral=mineral,
+                   rock_f_in=np.array(fixed["rock_f_in"]), SSA_in=fixed["SSA_in"],
+                   diss_f=np.array(diss), RAI=fixed["RAI"], root_d=fixed["root_d"],
+                   Si_in=0.0, CaCO3_in=0.0, MgCO3_in=0.0)
+        kw = dict(crops=crops, porosity="measured", forcing=forcing, K_CEC=st["K_CEC"],
+                  co2_air=st["co2_air"], Ks_mult=v["Ks_mult"], interpolate_frozen=False)
+        run = dict(var.get("run") or {})
+        if "sec_phases" in run:
+            run["sec_phases"] = tuple(run["sec_phases"])
+        kw.update(run)
+        meta = dict(unit=unit, variant=variant, pCO2_ppm=float(ppm), charge_ok=st["charge_ok"],
+                    cation_over_alk=st["cation_over_alk"], pH_solution=inp["pH_in"])
+        return inp, kw, meta

@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Gate: Stage 3 parameter space and the SMEW hooks it needs.
+
+  (a) every factor documented (category, scope, dist, source); ranges valid
+  (b) u -> value: uniform end points, log-uniform geometric midpoint, draw factors untouched
+  (c) Morris problem: groups as declared; pH offset ranges contain SMEW's defaults
+  (d) per-mineral diss_f: scalar == array of equal values (bit-identical); [x, 0] stops
+      the second mineral only
+  (e) Ks_mult = 1 is bit-identical; Ks_mult > 1 drains more
+"""
+import os
+import sys
+
+import numpy as np
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+sys.path.insert(0, os.path.join(REPO, "tests"))
+import smew  # noqa: E402
+from smew.biogeochem import _PH_TO_SOLUTION  # noqa: E402
+from uncertainty.parameter_space import ParameterSpace  # noqa: E402
+
+ok = True
+
+
+def check(name, cond):
+    global ok
+    ok &= bool(cond)
+    print(("PASS " if cond else "FAIL ") + name)
+
+
+sp = ParameterSpace.load(os.path.join(REPO, "uncertainty", "spaces", "smew_fg_2024.yaml"))
+# (a)
+doc = all({"category", "scope", "dist", "source"} <= set(f) for f in sp.factors.values())
+check("(a) every factor documented", doc)
+check("(a) categories and scopes valid", all(f["category"] in "MCS" and f["scope"] in "GL"
+                                             for f in sp.factors.values()))
+rng_ok = all(sp.bounds(n)[0] < sp.bounds(n)[1] for n in sp.names if sp.factors[n]["dist"] != "draw")
+pos = all(sp.bounds(n)[0] > 0 for n in sp.names if sp.factors[n]["dist"] == "loguniform")
+check("(a) lo < hi, log-uniform bounds > 0", rng_ok and pos)
+# (b)
+check("(b) uniform end points", sp.value("t_app", 0.0) == 0.0 and sp.value("t_app", 1.0) == 60.0)
+check("(b) log-uniform midpoint is geometric", np.isclose(sp.value("Ks_mult", 0.5), 1.0))
+check("(b) draw factors stay as u", sp.value("soil_draw", 0.37) == 0.37)
+try:
+    sp.value("t_app", 1.2)
+    check("(b) u outside [0, 1] refused", False)
+except ValueError:
+    check("(b) u outside [0, 1] refused", True)
+# (c)
+pr = sp.morris_problem()
+g = dict(zip(pr["names"], pr["groups"]))
+check("(c) climate water group", g["rain_mult"] == g["et0_mult"] == "climate_water")
+check("(c) ungrouped factors are their own group", g["Ks_mult"] == "Ks_mult")
+for m in ("CaCl2", "H2O"):
+    sp.ph_method = m
+    lo, hi = sp.bounds("ph_offset")
+    check(f"(c) {m}: SMEW default offset inside the range", lo <= _PH_TO_SOLUTION[m] <= hi)
+sp.ph_method = "CaCl2"
+
+# (d) per-mineral diss_f on the synthetic benchmark case (forsterite + anorthite)
+from freeze_cases import synthetic_inputs  # noqa: E402
+kw, _, _ = synthetic_inputs()
+a = smew.biogeochem_balance(**dict(kw, diss_f=0.5))
+b = smew.biogeochem_balance(**dict(kw, diss_f=np.array([0.5, 0.5])))
+check("(d) scalar == equal array (bit-identical)",
+      all(np.array_equal(a[k], b[k]) for k in ("pH", "Alk", "M_rock", "Ca_tot", "Mg_tot")))
+c = smew.biogeochem_balance(**dict(kw, diss_f=np.array([0.5, 0.0])))
+Ca_a, Ca_c = np.asarray(a["Ca_tot"]), np.asarray(c["Ca_tot"])
+check("(d) diss_f [x, 0] changes the run (anorthite off)", not np.allclose(Ca_a, Ca_c))
+
+# (e) Ks_mult
+rng = np.random.default_rng(1)
+nt = 365 * 24
+rain = np.where(rng.random(nt) < 0.01, 0.01, 0.0)
+ET0 = np.full(nt, 4e-3); temp = np.full(nt, 25.0); v = np.full(nt, 600.0)
+m0 = smew.moisture_balance(rain, 0.3, "loam", ET0, v, 1000.0, 1, 0.5, 365, 1 / 24, temp, False)
+m1 = smew.moisture_balance(rain, 0.3, "loam", ET0, v, 1000.0, 1, 0.5, 365, 1 / 24, temp, False, -1.0, 1.0)
+m5 = smew.moisture_balance(rain, 0.3, "loam", ET0, v, 1000.0, 1, 0.5, 365, 1 / 24, temp, False, -1.0, 5.0)
+check("(e) Ks_mult = 1 bit-identical", all(np.array_equal(x, y) for x, y in zip(m0, m1)))
+check("(e) Ks_mult = 5 drains more", m5[4].sum() > m0[4].sum())
+
+print("ALL PASS" if ok else "SOME FAILED")
+sys.exit(0 if ok else 1)

@@ -596,7 +596,10 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
         r_CaCO3=r_CaCO3, r_MgCO3=r_MgCO3,
         tau_CaCO3=tau_CaCO3, tau_MgCO3=tau_MgCO3,
         mineral=tuple(mineral), number_min=number_min, MM_min=MM_min,
-        min_st=min_st, K_sp=K_sp, diss_f=diss_f,
+        min_st=min_st, K_sp=K_sp,
+        # scalar (all minerals) or one factor per mineral, e.g. a glass whose rate law is less
+        # constrained than the crystalline phases'; a scalar is bit-identical to before
+        diss_f=np.broadcast_to(np.asarray(diss_f, dtype=float), (number_min,)).copy(),
         rho_rock=3 * 1e6, a=a, b=b, M_iner=0.0,
         n_d_cl=(len(d_in) * n_blocks) if has_rock else 1,
         tt_app=int(t_app / dt) if has_rock else 0,
@@ -1189,7 +1192,7 @@ def _initial_state(p, f0, pH_in, conc_in, f_CEC_in, Si_in, CaCO3_in, MgCO3_in,
                     p.mineral[j], a_Ca0, a_Mg0, a_K0, a_Na0, Si, a_H0, a_Al0,
                     _fe2_for_omega(p, 0.0, mu, f0.T_K), p.K_sp[j], p.conv_mol,
                     p.conv_Al)  # [-]
-                Wr[j] = f0.s * p.diss_f * weathering_kinec.mineral_weathering(
+                Wr[j] = f0.s * p.diss_f[j] * weathering_kinec.mineral_weathering(
                     p.mineral[j], f0.T_K, Omega[j], a_H0, a_Al0,
                     p.conv_mol, p.conv_Al)
                 EW[j] = Wr[j] * SA * rock_f[j]             # [mol-conv/d]
@@ -2144,7 +2147,7 @@ def _step_once(state, params, now, prev, dt, post_application=True,
                 p.mineral[j], a_Ca, a_Mg, a_K, a_Na, Si, a_H, a_Al,
                 _fe2_for_omega(p, Fe, mu, now.T_K),
                 p.K_sp[j], p.conv_mol, p.conv_Al)          # [-]
-            Wr[j] = now.s * p.diss_f * weathering_kinec.mineral_weathering(
+            Wr[j] = now.s * p.diss_f[j] * weathering_kinec.mineral_weathering(
                 p.mineral[j], now.T_K, Omega[j], a_H, a_Al,
                 p.conv_mol, p.conv_Al)
 
