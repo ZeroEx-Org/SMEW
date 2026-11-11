@@ -16,6 +16,11 @@ from uncertainty.climate import ClimateForcing, ClimateRanges
 from uncertainty.gridded import chirps_daily
 from uncertainty.input_stats import InputUncertainty
 from uncertainty.bootstrap import HierarchicalBootstrap
+from uncertainty.porewater import load_results_porewater, ControlPorewater, co2_from_alkalinity
+from uncertainty.initial_state import smew_initial_state, farm_co2
+from uncertainty.spec import spec_with_ph
 
 __all__ = ["VariableSpec", "DEFAULT_SPEC", "load_results_soil", "InputUncertainty", "HierarchicalBootstrap",
-           "load_awn", "ClimateForcing", "ClimateRanges", "chirps_daily"]
+           "load_awn", "ClimateForcing", "ClimateRanges", "chirps_daily",
+           "load_results_porewater", "ControlPorewater", "co2_from_alkalinity", "smew_initial_state", "farm_co2",
+           "spec_with_ph"]

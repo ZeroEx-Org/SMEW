@@ -15,7 +15,7 @@ Units: ESALQ reports the exchange complex per volume of soil (cmolc/dm3, Brazili
 "scoop" method), not per mass. They are kept per volume here; the conversion to SMEW's
 CEC_tot happens when the inputs are built (vault note §2.7.3).
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 
@@ -68,3 +68,37 @@ DERIVED = {
     "CEC7_calc": "Ca + Mg + K + H_Al",         # CEC at pH 7 recomputed, T
     "BS7": "100 * (Ca + Mg + K) / CEC7",       # base saturation on T (lab definition, V%)
 }
+
+
+# pH methods the lab reports, and the name the non-selected one keeps (role "describe").
+PH_METHODS = {"CaCl2": "pH_CaCl2", "H2O": "pH_H2O"}
+
+
+def spec_with_ph(method="CaCl2", spec=DEFAULT_SPEC):
+    """The spec with `method` ("CaCl2" or "H2O") as the model pH.
+
+    The selected method becomes the row variable "pH" (bootstrapped with the rest of the
+    sample, so pH stays paired with that sample's exchanger); the other is kept, as
+    "describe", under PH_METHODS[other] for the H2O - CaCl2 offset. SMEW converts the drawn
+    pH to soil-solution pH with biogeochem._PH_TO_SOLUTION[method] (pass the same method
+    as run_SMEW's pH_method).
+    """
+    if method not in PH_METHODS:
+        raise ValueError(f"pH method must be one of {sorted(PH_METHODS)}, not {method!r}")
+    other = "H2O" if method == "CaCl2" else "CaCl2"
+    by_code = {v.method_code: v for v in spec if v.parameter == "pH"}
+    if set(by_code) != {"CaCl2", "H2O"}:
+        raise ValueError("the spec needs both pH rows (method_code CaCl2 and H2O)")
+    sel, oth = by_code[method], by_code[other]
+    out = []
+    for v in spec:
+        if v is sel:
+            out.append(replace(v, name="pH", role="row",
+                               note=f"pH in {method}; the model pH (solution offset "
+                                    f"biogeochem._PH_TO_SOLUTION['{method}'])"))
+        elif v is oth:
+            out.append(replace(v, name=PH_METHODS[other], role="describe",
+                               note="only for the pH(H2O) - pH(CaCl2) offset"))
+        else:
+            out.append(v)
+    return tuple(out)

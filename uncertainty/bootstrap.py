@@ -17,7 +17,8 @@ Per iteration and Unit (EW v1.3 §10.1.4.3):
      contains it, EW G-R5WB-0) and an optional shared lab x analyte bias offset per iteration
      (plan §2.1 caveat), the same for every Unit of that lab in that iteration.
   5. Means of the drawn rows; derived quantities (SB, ECEC, BS7, ...) are recomputed from the
-     means, so the exchanger stays internally consistent (re-closure).
+     means, so the exchanger stays internally consistent (re-closure). "pH" is the lab pH of
+     iu.ph_method (CaCl2 or H2O); "pH_solution" is it converted as SMEW does at t0.
 Units that fail rarefaction use the parametric fallback (§10.1.4.3.3): a multivariate normal
 of the mean, covariance S/m, inflated by (t_0.975,n-1 / 1.96)^2 when n < 5.
 """
@@ -60,6 +61,7 @@ class HierarchicalBootstrap:
         self.neff_vars = [v for v in neff_vars]
         self.seed = iu.seed if seed is None else seed
         self.vars = iu._vars()                         # row variables
+        self.ph_method = getattr(iu, "ph_method", "CaCl2")
         self._draws = None
 
     # ------------------------------------------------------------------ plan
@@ -107,6 +109,9 @@ class HierarchicalBootstrap:
             d[v] = d[v].clip(lower=sp.lower, upper=sp.upper)
         for name, expr in DERIVED.items():               # re-closure from the means
             d[name] = d.eval(expr)
+        # soil-solution pH, with the offset SMEW itself applies to this method at t0
+        from smew.biogeochem import _PH_TO_SOLUTION
+        d["pH_solution"] = d["pH"] - _PH_TO_SOLUTION[self.ph_method]
         self._draws = d
         return d
 

@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from uncertainty.spec import DEFAULT_SPEC, DERIVED
+from uncertainty.spec import DEFAULT_SPEC, DERIVED, PH_METHODS, spec_with_ph
 
 _Z975 = stats.norm.ppf(0.975)
 
@@ -46,12 +46,16 @@ class InputUncertainty:
     depth : sampling depth used (ESALQ samples 0-15 cm only).
     anchor : variable whose presence marks a chemistry sample (used to find campaigns).
     seed : seed of every random draw in this class, for reproducibility.
+    ph_method : "CaCl2" (default) or "H2O": which lab pH is the model pH ("pH", drawn with
+        the rest of each sample). The other stays as a described column (pH_H2O or
+        pH_CaCl2). Pass the same method to run_SMEW as pH_method.
     """
 
     def __init__(self, data, spec=DEFAULT_SPEC, lab="ESALQ", depth="0-15", anchor="Ca", seed=42,
                  farms=None, unit_cols=("farm", "field", "type"), texture_scope="farm",
-                 pool_controls=True, deployment=None):
-        self.spec = {v.name: v for v in spec}
+                 pool_controls=True, deployment=None, ph_method="CaCl2"):
+        self.ph_method = ph_method
+        self.spec = {v.name: v for v in spec_with_ph(ph_method, spec)}
         self.texture_scope = texture_scope   # "farm" (decision 27) or "unit"
         self.lab, self.depth, self.anchor, self.seed = lab, depth, anchor, seed
         self.unit_cols = tuple(c for c in unit_cols if c in data.columns)
@@ -561,8 +565,9 @@ class InputUncertainty:
 
         Evidence for the pH proxy mapping (module §5.3.3, R-7ZQQ-0); SMEW currently fixes
         the H2O offset at 0.5 (biogeochem._PH_TO_SOLUTION)."""
-        r = self.rows.dropna(subset=["pH", "pH_H2O"])
-        d = r["pH_H2O"] - r["pH"]
+        other = PH_METHODS["H2O" if self.ph_method == "CaCl2" else "CaCl2"]
+        r = self.rows.dropna(subset=["pH", other])
+        d = (r[other] - r["pH"]) if self.ph_method == "CaCl2" else (r["pH"] - r[other])
         g = d.groupby(r["unit"])
         out = pd.DataFrame(dict(n=g.size(), mean=g.mean(), sd=g.std(), p2_5=g.quantile(0.025),
                                 p97_5=g.quantile(0.975))).reset_index()
@@ -710,7 +715,10 @@ class InputUncertainty:
                          "is set in Step 2 (module §5.3.3)"),
                 om_to_oc=_py(omoc.set_index("unit")[["n_pairs", "ratio_mean", "ratio_sd"]].to_dict("index"))
                 if not omoc.empty else None,
-                soil_co2_multiplier=dict(status="range from literature, set in Step 2 (decision 26)"),
+                ph_method=dict(value=self.ph_method,
+                               note="lab pH used as the model pH; run_SMEW pH_method must match"),
+                soil_co2=dict(status="from control porewater alkalinity and the drawn pH, per "
+                                     "iteration (decision 33; uncertainty.porewater)"),
             ),
             known_gaps=[
                 "Na not measured by ESALQ: sums of bases exclude Na",
