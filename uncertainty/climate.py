@@ -66,7 +66,7 @@ class ClimateRanges:
 
 class ClimateForcing:
     def __init__(self, obs, devices, farm, donors=None, min_cover=0.5, max_gap_h=3.0, altitude=None,
-                 external_rain=None):
+                 external_rain=None, external_monthly=None):
         self.farm = farm
         self.devices = devices.set_index("farm_code")
         self.min_cover = min_cover
@@ -86,6 +86,11 @@ class ClimateForcing:
         # donor (it sits on the station's own pixel); the stations follow, nearest first.
         self.external_rain = None if external_rain is None else external_rain.astype(float)
         self.rain_donors = (["CHIRPS"] if external_rain is not None else []) + self.donors
+        # external_monthly: monthly rain [mm] at the target from a gridded product (CHIRPS v3
+        # monthly, uncertainty.gridded.chirps_monthly), a pd.Series indexed by month start.
+        # Months that are mostly filled are rescaled to its total, after correcting it by the
+        # gauge/product ratio on the station's complete months (see _constrain_months).
+        self.external_monthly = None if external_monthly is None else external_monthly.astype(float)
 
         self.qc_records = self._qc(obs)
         clean = {f: g for f, g in self.qc_records.groupby("farm_code")}
@@ -314,7 +319,47 @@ class ClimateForcing:
         if miss.any():                       # analog year at the target, else donor analog
             pat, how_d = self._rain_pattern(days[miss.to_numpy()])
             rain[miss] = pat.to_numpy(); src[miss] = ("fill_" + how_d).to_numpy()
+        if self.external_monthly is not None:
+            rain, src = self._constrain_months(rain, src)
         return pd.DataFrame({"rain_mm": rain, "rain_src": src})
+
+    def _calibrate_monthly(self, min_valid=27):
+        """Gauge vs external monthly totals on the target's (nearly) complete months."""
+        v = self._valid_rain(self.farm).dropna()
+        g = v.groupby(v.index.to_period("M")).agg(["sum", "count"])
+        g = g[g["count"] >= min_valid]
+        ndays = np.asarray(g.index.to_timestamp().days_in_month, dtype=float)
+        gauge = g["sum"] * ndays / g["count"]          # small correction for 1-4 missing days
+        ext = self.external_monthly.copy(); ext.index = ext.index.to_period("M")
+        both = pd.concat([gauge.rename("gauge"), ext.rename("ext")], axis=1).dropna()
+        if len(both) < 3 or both.ext.sum() <= 0:
+            return None
+        wet = both[(both.gauge > 20) & (both.ext > 20)]
+        st = dict(n_months=len(both), ratio=float(both.gauge.sum() / both.ext.sum()),
+                  sd_log_month=float(np.log(wet.gauge / wet.ext).std()) if len(wet) > 2 else np.nan,
+                  months=[str(m) for m in both.index])
+        self.fill_stats[("rain", "CHIRPS_month")] = st
+        self.monthly_comparison = both
+        return st
+
+    def _constrain_months(self, rain, src, min_filled=15):
+        st = self._calibrate_monthly()
+        if st is None:
+            return rain, src
+        ext = self.external_monthly.copy(); ext.index = ext.index.to_period("M")
+        filled = src.str.startswith(("donor_scaled", "fill_"))
+        for m, idx in rain.groupby(rain.index.to_period("M")).groups.items():
+            f = filled[idx]
+            if f.sum() < min_filled or m not in ext.index or not np.isfinite(ext[m]):
+                continue
+            target = st["ratio"] * ext[m]
+            known = rain[idx][~f].sum()
+            new_f = max(target - known, 0.0)
+            cur = rain[idx][f].sum()
+            fi = f[f].index
+            rain[fi] = rain[fi] * (new_f / cur) if cur > 0 else new_f / len(fi)
+            src[fi] = src[fi] + "+chirps_month"
+        return rain, src
 
     # ---------------------------------------------------------------- reporting
     def summary(self):
@@ -353,6 +398,8 @@ class ClimateForcing:
         def one(x):
             if x == "obs" or x.startswith("counter_total"):
                 return 0.0
+            if x.endswith("+chirps_month") and "CHIRPS_month" in fits:
+                return fits["CHIRPS_month"]
             for f, v in fits.items():
                 if x.endswith(":" + f):
                     return v

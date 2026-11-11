@@ -48,7 +48,7 @@ def _get(url, start=None, end=None, retries=6, pause=1.0):
             if e.code == 404:
                 return None
             if e.code in (429, 500, 502, 503, 504):
-                time.sleep(min(30 * 2 ** k, 600))
+                time.sleep(20 * (k + 1))
                 continue
             raise
         except urllib.error.URLError:
@@ -56,8 +56,12 @@ def _get(url, start=None, end=None, retries=6, pause=1.0):
     raise RuntimeError(f"gave up on {url}")
 
 
-def _parse_ifd(b):
-    """First IFD of a (Big)TIFF held in bytes b. Returns {tag: value or ('@', offset, type, count)}."""
+def _parse_ifd(b, valid=None):
+    """First IFD of a (Big)TIFF held in bytes b. Returns {tag: value or ('@', offset, type, count)}.
+
+    valid(p, n) says whether bytes p..p+n of b were actually fetched (b may be a sparse buffer
+    holding only the file head and the IFD block); values outside are returned as '@' refs."""
+    valid = valid or (lambda p_, n_: p_ + n_ <= len(b))
     bo = "<" if b[:2] == b"II" else ">"
     magic = struct.unpack(bo + "H", b[2:4])[0]
     big = magic == 43
@@ -82,7 +86,7 @@ def _parse_ifd(b):
             raw = val[:nbytes]
         else:
             p = struct.unpack(bo + ("Q" if big else "I"), val)[0]
-            if p + nbytes > len(b):
+            if not valid(p, nbytes):
                 tags[tag] = ("@", p, typ, cnt)
                 continue
             raw = b[p:p + nbytes]
@@ -119,20 +123,24 @@ def _lzw_decode(data):
 class _Cog:
     """Point reader for one (cloud-optimised or tiled/stripped) single-band GeoTIFF over HTTP."""
 
-    def __init__(self, url, head_bytes=262144, pause=3.0):
+    def __init__(self, url, head_bytes=65536, pause=3.0):
         self.pause = pause
         b = _get(url, 0, head_bytes - 1, pause=pause)
         if b is None:
             raise FileNotFoundError(url)
         self.url = url
-        try:
-            self.bo, t = _parse_ifd(b)
-        except struct.error:
-            # IFD beyond the first block (plain, non-cloud-optimised TIFF): read up to it
-            bo = "<" if b[:2] == b"II" else ">"
-            big = struct.unpack(bo + "H", b[2:4])[0] == 43
-            off = struct.unpack(bo + ("Q" if big else "I"), b[8:16] if big else b[4:8])[0]
-            b = _get(url, 0, off + 65535, pause=pause)
+        bo = "<" if b[:2] == b"II" else ">"
+        big = struct.unpack(bo + "H", b[2:4])[0] == 43
+        off = struct.unpack(bo + ("Q" if big else "I"), b[8:16] if big else b[4:8])[0]
+        if off + 16 > len(b):
+            # IFD at the end of a plain (non-cloud-optimised) TIFF: fetch only that block and
+            # place it in a sparse buffer, never the whole file
+            blk = _get(url, off, off + 65535, pause=pause)
+            buf = bytearray(off + len(blk)); buf[:len(b)] = b; buf[off:] = blk
+            head_n = len(b)
+            valid = lambda p_, n_: p_ + n_ <= head_n or (p_ >= off and p_ + n_ <= off + len(blk))  # noqa: E731
+            self.bo, t = _parse_ifd(bytes(buf), valid)
+        else:
             self.bo, t = _parse_ifd(b)
         self.head = b
         self.W, self.H = t[256][0], t[257][0]
@@ -252,3 +260,44 @@ def chirps_daily(points, start, end, product="sat", cache=None, verbose=True, pa
             flush()
     flush()
     return have.reindex(have.index.intersection(days))
+
+
+def chirps_monthly(points, start, end, region="latam", cache=None, verbose=True, pause=3.0):
+    """Monthly CHIRPS v3 rain [mm/month] at named points, months start..end (e.g. "2024-09").
+
+    The monthly product is CHIRPS' native, station-blended one (the daily values are a
+    disaggregation of it), and a month costs two small range requests instead of ~60 for
+    the daily files. Same `points`, `cache` and pacing conventions as chirps_daily.
+    Returns a DataFrame indexed by the first day of each month.
+    """
+    months = pd.date_range(pd.Timestamp(start).to_period("M").to_timestamp(),
+                           pd.Timestamp(end).to_period("M").to_timestamp(), freq="MS")
+    names = list(points)
+    have = pd.DataFrame(columns=names)
+    if cache is not None and pathlib.Path(cache).exists():
+        have = pd.read_csv(cache, index_col=0, parse_dates=True)
+    todo = [m for m in months if m not in have.index or have.loc[m, names].isna().any()]
+    rows = {}
+    for i, m in enumerate(todo):
+        url = f"{BASE.rsplit('/', 1)[0]}/monthly/{region}/tifs/chirps-v3.0.{m.year}.{m.month:02d}.tif"
+        try:
+            rows[m] = _Cog(url, pause=pause).values(points)
+        except FileNotFoundError:
+            if verbose:
+                print(f"chirps monthly {m:%Y-%m} not published")
+            continue
+        if verbose:
+            print(f"chirps monthly {m:%Y-%m} ({i + 1}/{len(todo)})", flush=True)
+        if cache is not None:                         # save after every month (slow server)
+            new = pd.DataFrame.from_dict(rows, orient="index")
+            have = pd.concat([have.drop(index=new.index, errors="ignore"), new]).sort_index()
+            pathlib.Path(cache).parent.mkdir(parents=True, exist_ok=True)
+            have.to_csv(cache)
+            rows = {}
+    if rows:
+        new = pd.DataFrame.from_dict(rows, orient="index")
+        have = pd.concat([have.drop(index=new.index, errors="ignore"), new]).sort_index()
+        if cache is not None:
+            pathlib.Path(cache).parent.mkdir(parents=True, exist_ok=True)
+            have.to_csv(cache)
+    return have.reindex(have.index.intersection(months))

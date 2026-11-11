@@ -13,7 +13,7 @@ Monte Carlo draw from. The plan lives in the ERW vault, "RTM - Models/Monte Carl
 from uncertainty.spec import VariableSpec, DEFAULT_SPEC
 from uncertainty.io_fabric import load_results_soil, load_awn
 from uncertainty.climate import ClimateForcing, ClimateRanges
-from uncertainty.gridded import chirps_daily
+from uncertainty.gridded import chirps_daily, chirps_monthly
 from uncertainty.input_stats import InputUncertainty
 from uncertainty.bootstrap import HierarchicalBootstrap
 from uncertainty.porewater import load_results_porewater, ControlPorewater, co2_from_alkalinity
@@ -21,6 +21,6 @@ from uncertainty.initial_state import smew_initial_state, farm_co2
 from uncertainty.spec import spec_with_ph
 
 __all__ = ["VariableSpec", "DEFAULT_SPEC", "load_results_soil", "InputUncertainty", "HierarchicalBootstrap",
-           "load_awn", "ClimateForcing", "ClimateRanges", "chirps_daily",
+           "load_awn", "ClimateForcing", "ClimateRanges", "chirps_daily", "chirps_monthly",
            "load_results_porewater", "ControlPorewater", "co2_from_alkalinity", "smew_initial_state", "farm_co2",
            "spec_with_ph"]

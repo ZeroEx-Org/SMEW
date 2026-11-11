@@ -10,7 +10,8 @@
   (e) run_SMEW(forcing=...) with the sheet's own series is bit-identical to run_SMEW()
   (f) [local only] FG station: the 2026-01-15..03-10 counter gap holds 471.4 mm
   (g) CHIRPS reader (offline): an LZW GeoTIFF written by PIL is read back exactly at given
-      points; an external rain series becomes the first rain donor
+      points; an external rain series becomes the first rain donor; the monthly constraint
+      rescales only the filled days
 """
 import os
 import sys
@@ -156,6 +157,18 @@ check("(g) external rain is the first rain donor", cfe.rain_donors[0] == "CHIRPS
 de = cfe.fill("2025-01-01", "2025-03-31")
 check("(g) unbracketed missing rain is filled from the external series first",
       (de.rain_src[de.rain_src.str.startswith(("donor_scaled", "fill_"))].str.contains("CHIRPS")).all())
+
+# (g) monthly constraint: filled days of a mostly-filled month are rescaled so the month
+#     matches ratio x external total, observed days untouched
+cfm = ClimateForcing(obs, dev, "A", external_monthly=pd.Series([100.0], index=[pd.Timestamp("2025-03-01")]))
+cfm._calibrate_monthly = lambda min_valid=27: {"ratio": 0.9}
+dd = pd.date_range("2025-03-01", "2025-03-31")
+r0 = pd.Series(np.r_[np.full(20, 1.0), np.full(11, 2.0)], index=dd)
+s0 = pd.Series(["donor_scaled:B"] * 20 + ["obs"] * 11, index=dd, dtype=object)
+r1, s1 = cfm._constrain_months(r0.copy(), s0.copy())
+check("(g) monthly constraint: month total = 0.9 x 100, observed days unchanged",
+      np.isclose(r1.sum(), 90.0) and (r1[s0 == "obs"] == 2.0).all()
+      and s1[s0 != "obs"].str.endswith("+chirps_month").all())
 
 # (f) local only: field data are never committed
 cache = os.path.join(REPO, "Projects", "Earthstone", "Field_data", "awn_observations.pkl")
