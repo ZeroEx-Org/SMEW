@@ -321,6 +321,35 @@ def mineral_weathering(mineral, Tk, Omega, H, Al, conv_mol, conv_Al):
         rplus = rplusn
         rate = rplus * (1 - (Omega**(1/Sig)))
 
+    elif mineral == 'ni_slag_glass': #SiMg0.58Fe0.24Al0.13Ca0.02Cr0.02Mn0.01O3.07; M 110.60 g/mol
+        # Groundmass glass of the Barro Alto nickel slag. NOT in KINEC.
+        # Rate-law FORM and activation energy: basaltic glass, Gislason & Oelkers (2003),
+        # GCA 67, 3817-3832, doi:10.1016/S0016-7037(03)00176-5, eq. r = A exp(-Ea/RT) (a_H^3/a_Al)^(1/3),
+        # Ea = 25.5 kJ/mol (pH independent). Primary is paywalled: Ea and form checked as quoted in
+        # Aradottir et al. (2013) GCA 121, 311-327, doi:10.1016/j.gca.2013.04.031, eq. 1.
+        # Rate CONSTANT: calibrated to the slag, not taken from G&O. Dobson (2025, PhD thesis, Univ.
+        # Southampton) CO2-saturated batch runs, 25 C, steady pH ~5.5 (Table 3:4/3:6 + data sheet):
+        # glass-only Si release, split from forsterite by Mg/Si mass balance, median
+        # log r = -9.33 mol/m2(geometric)/s (range -8.4 to -9.8); converted to BET with the roughness
+        # of the powdered slag BA5 (A_BET/A_geo = 0.81/0.0736 = 11.0) -> log r = -10.4 mol/m2(BET)/s.
+        # Pair with SSA_in = BET of the applied powder (BA5: 0.81 m2/g); KINEC rates are BET too.
+        # Anchor point: pH 5.5, 25 C, a_Al3+ = 10^-5.7 (Al(OH)3(a), phreeqc.dat log K 10.8), giving
+        # log A = -2.332. For comparison G&O's own A gives log r = -9.67 (geometric) at the same point:
+        # the slag glass is ~0.3 log faster than basaltic glass.
+        # Al was not measured in the batch runs, so the anchor's Al is an assumption.
+        # Al floor (ASSUMPTION, not from the literature): a_Al3+ >= 1e-9 mol/l. Without it
+        # the law diverges when model Al -> 0 (no Al on CEC, or before the glass releases any)
+        # and the H+ solve fails. 1e-9 M is ~3 orders below the anchor's 10^-5.7, so it only bounds
+        # extrapolation of an Al-inhibition term calibrated at much higher Al.
+        Aa = 10**(-2.332)*24*3600*conv_mol #mol.m-2(BET).s-1
+        Ea = 25500/conv_mol #J.mol-1
+        ACTI = (H**3)/max(Al, 1e-9)
+        n = 1/3
+        Sig = 1
+		#rate equation
+        rplus = Aa * ACTI**n * np.exp(-Ea/ (R * Tk))
+        rate = rplus * (1 - (Omega**(1/Sig)))
+
     else:
         raise ValueError("No data for this mineral")
   
@@ -483,6 +512,13 @@ def Omega_sil(mineral, Ca, Mg, K, Na, Si, H, Al, Fe, K_sp, conv_mol, conv_Al):
         # The MINTEQA2 entry carries no kinetics; mineral_weathering() takes its rate law from
         # Palandri & Kharaka (2004) Table 6 instead (neutral mechanism only), so this phase runs.
         Omega = min(1, (Si/conv_mol) / 10**(-3.0180))
+
+    elif mineral == 'ni_slag_glass': #SiMg0.58Fe0.24Al0.13Ca0.02Cr0.02Mn0.01O3.07
+        # No log K exists for this glass. Affinity taken from amorphous silica (glass dissolution
+        # slows as dissolved silica approaches SiO2(am) saturation): Omega = a_H4SiO4 / K_SiO2(a).
+        # phreeqc.dat SiO2(a): SiO2 + 2 H2O = H4SiO4, log_k -2.71 (25 C).
+        # Dobson (2025) reactor fluids reached ~1.8-2.7 mM Si, i.e. this limit, where Si release stalled.
+        Omega = min(1, (Si/conv_mol) / 10**(-2.71))
 
     #elif mineral in ['apatite','muscovite', 'chabazite', 'heulandite', 'clinoptilolite']:
     #    Omega = 0

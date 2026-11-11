@@ -74,12 +74,15 @@ UNMODELLED = {
     "basalt_glass":   {"Ti": (0.02, 4)},    # SiTi0.02Al0.36Fe0.19Mg0.28Ca0.26Na0.08K0.008O3.364
     "hydroxyapatite": {"PO4": (3, -3),      # Ca5(OH)(PO4)3
                        "OH": (1, -1)},
+    "ni_slag_glass":  {"Cr": (0.02, 3),     # SiMg0.58Fe0.24Al0.13Ca0.02Cr0.02Mn0.01O3.07
+                       "Mn": (0.01, 2)},
 }
 
 # Iron's charge, per formula unit, assuming Fe(II) -- the valence it leaves a
 # silicate in. This is the alkalinity the model does not credit, and the upper
 # bound of the interval P3 leaves open.
-FE_CHARGE = {"augite": (0.275, 2), "olivine": (0.2, 2), "basalt_glass": (0.19, 2)}
+FE_CHARGE = {"augite": (0.275, 2), "olivine": (0.2, 2), "basalt_glass": (0.19, 2),
+             "ni_slag_glass": (0.24, 2)}
 
 # Closure gates. The reconstruction re-uses the same stored floats, so the only
 # difference from the model's own arithmetic is the order of additions -- both

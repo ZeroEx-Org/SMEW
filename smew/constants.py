@@ -262,6 +262,14 @@ def min_const(mineral,conv_mol):
         min_st = [0, 0, 0, 0, 0, 1, 0]# [Ca, Mg, K, Na, Al, Si, Fe]
         # No KINEC/kinetic rate law available for this phase yet -> not usable in mineral_weathering()/biogeochem_balance.
 
+    elif mineral == 'ni_slag_glass': #SiMg0.58Fe0.24Al0.13Ca0.02Cr0.02Mn0.01O3.07 (groundmass glass, nickel slag)
+        MM_min = 110.60
+        min_st = [0.02, 0.58, 0, 0, 0.13, 1, 0.24]# [Ca, Mg, K, Na, Al, Si, Fe]
+        # Cr0.02 and Mn0.01 have no min_st column -> dropped from solution (listed in ledger.UNMODELLED).
+        # Charge balance closes with Fe(II), Cr(III), Mn(II): 6.15 vs O 6.14.
+        # Rate law and Omega: weathering_kinec.py (calibrated to Dobson 2025; see comments there).
+        # Density 2.74 g/cm3 (Dobson 2025 data sheet); SMEW's single rho_rock (3.0) is used for all phases.
+
     else:
         raise ValueError("No data for this mineral")
 
