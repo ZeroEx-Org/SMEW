@@ -613,7 +613,7 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
 
 
 def _forcing(s, v, I, L, T, Dw, D, r_het, r_aut, temp_soil, T_K,
-             k1, k2, k_w, k_H, K_CaCO3, K_MgCO3, K1, K2, K3, K4, DIC_rain):
+             k1, k2, k_w, k_H, K_CaCO3, K_MgCO3, K1, K2, K3, K4, DIC_rain, k_v):
     """One StepForcing per timestep.
 
     Built up front rather than on demand because the freezing logic needs to
@@ -627,7 +627,7 @@ def _forcing(s, v, I, L, T, Dw, D, r_het, r_aut, temp_soil, T_K,
                         k1=k1[i], k2=k2[i], k_w=k_w[i], k_H=k_H[i],
                         K_CaCO3=K_CaCO3[i], K_MgCO3=K_MgCO3[i],
                         K1=K1[i], K2=K2[i], K3=K3[i], K4=K4[i],
-                        DIC_rain=DIC_rain[i])
+                        DIC_rain=DIC_rain[i], k_v=k_v[i])
             for i in range(len(s))]
 
 
@@ -1648,7 +1648,7 @@ def _step_once(state, params, now, prev, dt, post_application=True,
     # active uptake [Ca, Mg, K, Si]
     UP_act = smew.up_act(now.v, (now.v - prev.v), p.xi, dt, prev.T,
                          state.Ca, state.Mg, state.K, state.Si, prev.Dw,
-                         p.Zr, p.k_v, p.RAI, p.root_d)
+                         p.Zr, now.k_v, p.RAI, p.root_d)
     UP_Ca, UP_Mg, UP_K, UP_Si = UP_act                              # [mol-conv/d]
 
     # explicit mass balances # [mol]
@@ -2683,7 +2683,8 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
 
     forcing = _forcing(s, v, I, L, T, Dw, D, r_het, r_aut, temp_soil, T_K,
                        k1, k2, k_w, k_H, K_CaCO3_t, K_MgCO3_t,
-                       K1_t, K2_t, K3_t, K4_t, DIC_rain)
+                       K1_t, K2_t, K3_t, K4_t, DIC_rain,
+                       np.broadcast_to(np.asarray(k_v, dtype=float), np.shape(v)))
 
     # --- storage --------------------------------------------------------------
     out = {k: np.zeros(nt) for k in STATE_1D}

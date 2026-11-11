@@ -230,6 +230,7 @@ class StepForcing:
     K3: float
     K4: float
     DIC_rain: float              # DIC of incoming rainwater [mol-conv/l]
+    k_v: float                   # full-canopy biomass [g/m2]; per step for a crop calendar
 
 
 # Series written once per executed timestep. Kept as module constants so the

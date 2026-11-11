@@ -15,8 +15,14 @@ _NO_TEMP = np.empty(0, dtype=np.float64)
 
 @njit
 def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
-                     temp_soil=_NO_TEMP, freeze_on=False):
+                     temp_soil=_NO_TEMP, freeze_on=False, n_in=-1.0):
     """Laio-type bucket water balance.
+
+    k_v [g/m2] : full-canopy biomass. A scalar, or one value per step (a crop
+        calendar with crops of different size, smew.veg_calendar); v/k_v is the
+        canopy cover that splits ET0 into transpiration and evaporation.
+    n_in : porosity [-] to use instead of the texture-class value, e.g. from a
+        measured bulk density (1 - rho_b/rho_s). <= 0 (default) keeps the class value.
 
     FREEZING (P4). With `freeze_on` and a `temp_soil` series of the same length
     as the forcing, evaporation, transpiration and leakage are all set to zero
@@ -60,6 +66,9 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
     
     #constants
     [s_h, s_w, s_i, b, K_s, n] = smew.soil_const(soil)       
+    if n_in > 0:
+        n = n_in
+    kv = k_v*np.ones(len(v))     # scalar or per-step full-canopy biomass [g/m2]
     
     # Initialization
     #--------------------------------------------------------------------------      
@@ -105,17 +114,17 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
             if s[i]<=s_h:
                 E[i] = 0
             elif s[i]<=s_i:
-                E[i] = (s[i]-s_h)/(s_i-s_h)*E0[i]*(1-v[i]/k_v)
+                E[i] = (s[i]-s_h)/(s_i-s_h)*E0[i]*(1-v[i]/kv[i])
             elif s[i]<=1:
-                E[i] = E0[i]*(1-v[i]/k_v)
+                E[i] = E0[i]*(1-v[i]/kv[i])
 
             # Transpiration [m/d]
             if s[i]<=s_w:
                 T[i] = 0
             elif s[i]<=s_i:
-                T[i] = (s[i]-s_w)/(s_i-s_w)*ET0[i]*v[i]/k_v
+                T[i] = (s[i]-s_w)/(s_i-s_w)*ET0[i]*v[i]/kv[i]
             elif s[i]<=1:
-                T[i] = ET0[i]*v[i]/k_v
+                T[i] = ET0[i]*v[i]/kv[i]
 
             # Leakage [m/d]
             L[i] = K_s*s[i]**(3+2*b)
@@ -167,12 +176,12 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
         L = K_s*s**(3+2*b)
         # Evaporation [m/d]
         if s_in>=s_h:
-            E = (s_in-s_h)/((s_i+1)/2-s_h)*ET0*(1-v/k_v)
+            E = (s_in-s_h)/((s_i+1)/2-s_h)*ET0*(1-v/kv)
         # Transpiration [m/d]
         if s_in>=s_w and s_in<=s_i:
-            T = (s-s_w)/(s_i-s_w)*ET0*v/k_v
+            T = (s-s_w)/(s_i-s_w)*ET0*v/kv
         elif s_in>=s_i:
-            T = ET0*v/k_v
+            T = ET0*v/kv
        
         rain = E+T+L #[m]
         I = E+T+L 

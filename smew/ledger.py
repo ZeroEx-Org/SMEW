@@ -171,10 +171,11 @@ def _uptake(data, steps, lasts):
     k_v, RAI, root_d = data["k_v"], data["RAI"], data["root_d"]
     Ca, Mg, K, Si = data["Ca"], data["Mg"], data["K"], data["Si"]
 
+    k_v = np.broadcast_to(np.asarray(k_v, dtype=float), np.shape(v))  # scalar or per step
     up = np.zeros((len(steps), 4))  # [Ca, Mg, K, Si]
     for k, (i, j) in enumerate(zip(steps, lasts)):
         up[k] = smew.up_act(v[i], v[i] - v[j], xi, dt, T[j], Ca[j], Mg[j],
-                            K[j], Si[j], Dw[j], Zr, k_v, RAI, root_d)
+                            K[j], Si[j], Dw[j], Zr, k_v[i], RAI, root_d)
     return up
 
 

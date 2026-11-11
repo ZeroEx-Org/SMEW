@@ -407,7 +407,8 @@ def read_input_data(project_name, value_col):
 
 def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
              freeze_on=False, rain=None, sec_phases=(), fe_mode="tracer",
-             carb_scheme="legacy", sec_A_seed=None, forcing=None):
+             carb_scheme="legacy", sec_A_seed=None, crops=None, porosity=None,
+             forcing=None, K_CEC=None, co2_air=None):
     """Run the full SMEW pipeline for a project data sheet.
 
     interpolate_frozen : rewrite the 13 series listed below across frozen steps.
@@ -428,6 +429,22 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     sec_phases, fe_mode, carb_scheme, sec_A_seed : passed to smew.biogeochem_balance (S1-S4).
         The defaults are bit-identical to runs without secondary phases. Fe(III)
         phases need fe_mode="oxic" and carbonates need carb_scheme="sec".
+    crops : a yearly crop calendar for smew.veg_calendar, e.g. soybean then
+        safrinha maize: [dict(sow=288, harvest=41, k_v=814, T_v=70), dict(...)].
+        It replaces the Plant-sheet T_v, k_v, t0_v, v_in and t_harvest rows, and
+        its per-step k_v goes to the moisture, respiration and chemistry. RAI
+        and root_d still come from the sheet. None (default) keeps smew.veg.
+    K_CEC : [K_Ca_Mg, K_Ca_K, K_Ca_Na, K_Ca_Al, K_Ca_H] in model units, e.g. from
+        smew.calibrate_K_CEC on a measured soil solution; it replaces the
+        texture-class table (smew.K_GT_CEC) for the starting solution and the run.
+        Pass the f_CEC that calibrate_K_CEC returned (it may add f_Na). None
+        (default) keeps the table.
+    co2_air : soil-air CO2 [mol-conv/l of air], the run-mean target of the respiration
+        closure, e.g. from uncertainty.porewater.co2_from_alkalinity. None (default)
+        keeps 10 x atmospheric.
+    porosity : None (default) keeps the texture-class value from soil_const;
+        "measured" uses 1 - rho_bulk/rho_s (rho_s from an optional `rho_s` sheet
+        row, default 2.65 g/cm3); a number is used as is.
     forcing : observed climate, the dict from uncertainty.ClimateForcing.smew_forcing
         (keys temp_air, temp_soil, temp_min, temp_max, ET0, rain on the model grid,
         n_days, day1). It replaces the Climatic-sheet sinusoid (smew.temp), the
@@ -518,8 +535,22 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     if pd.notna(doy_harvest):
         first = (float(doy_harvest) - data_in.day1) % 365   # simulation day of the first harvest
         t_harvest = np.arange(first, t_end, 365)
-    v = smew.veg(v_in, data_in.T_v, data_in.k_v, t0_v, temp_soil, dt,
-                 t_harvest=t_harvest, v_harvest=float(getattr(data_in, 'v_harvest', 0) or 0))
+    if crops is None:
+        v = smew.veg(v_in, data_in.T_v, data_in.k_v, t0_v, temp_soil, dt,
+                     t_harvest=t_harvest, v_harvest=float(getattr(data_in, 'v_harvest', 0) or 0))
+        k_v = data_in.k_v
+    else:
+        v, k_v = smew.veg_calendar(crops, data_in.day1, t_end, dt)
+
+    # porosity: texture class (default), from the measured bulk density, or given
+    if porosity is None:
+        n_in = None
+    elif porosity == "measured":
+        rho_s = getattr(data_in, 'rho_s', np.nan)
+        rho_s = 2.65 if pd.isna(rho_s) else float(rho_s)
+        n_in = 1 - data_in.rho_bulk/rho_s
+    else:
+        n_in = float(porosity)
 
     # Optional Plant-sheet rows v_f_Ca, v_f_Mg, v_f_K, v_f_Si: measured tissue contents
     # [g/kg dry biomass] for the uptake demand. Absent/empty rows keep the smew default.
@@ -529,8 +560,8 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
 
     #moisture balance (I, Q [m], L, T, E [m/d])
     [s, s_w, s_i, I, L, T, E, Q, Irr, n] = smew.moisture_balance(
-        rain, data_in.Zr, data_in.soil, ET0, v, data_in.k_v, keyword_wb, s_in,
-        t_end, dt, temp_soil, freeze_on)
+        rain, data_in.Zr, data_in.soil, ET0, v, k_v, keyword_wb, s_in,
+        t_end, dt, temp_soil, freeze_on, -1.0 if n_in is None else n_in)
 
     # Set soil moisture to (almost) zero at negative soil temperatures = freezing
     #
@@ -558,7 +589,7 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     CO2_atm = smew.CO2_atm(conv_mol)
 
     #initial pCO2
-    CO2_air_in = 10*CO2_atm # CO2 in soil air [mol-conv/l] 
+    CO2_air_in = 10*CO2_atm if co2_air is None else float(co2_air) # CO2 in soil air [mol-conv/l] 
     ratio_aut_het = 1
 
     ###################### 
@@ -567,7 +598,7 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     SOC_in = rho_bulk*data_in.SOC_perc/100 #[gOC/m3]
 
     #SOC balance and respiration
-    [SOC, r_het, r_aut, D] = smew.respiration(data_in.ADD, SOC_in, CO2_air_in, ratio_aut_het, data_in.soil, s, v, data_in.k_v, data_in.Zr, temp_soil,dt,conv_mol)
+    [SOC, r_het, r_aut, D] = smew.respiration(data_in.ADD, SOC_in, CO2_air_in, ratio_aut_het, data_in.soil, s, v, k_v, data_in.Zr, temp_soil,dt,conv_mol, n_in=n_in)
 
     # ---------------------------------------- #
     # SOIL BIOGEOCHEMISTRY
@@ -596,7 +627,7 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     # T_K: the starting solution is built with the Al ladder the model steps with,
     # at the temperature it starts at (see the note at the top of smew/ic.py)
     [conc_in, K_CEC] = smew.f_CEC_to_conc(f_CEC_in, pH_ic, data_in.soil, conv_mol, conv_Al,
-                                          T_K=temp_soil[0] + 273.15)
+                                          T_K=temp_soil[0] + 273.15, K_CEC=K_CEC)
 
     # ic_al_cap / ic_al_hold (optional Soil-sheet rows, S1.0): cap the initial dissolved Al at
     # the phase's solubility. Sheets give f_CEC and derive the water from it, so the default
@@ -622,7 +653,7 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     #print(sum(psd_perc_in))
 
     data = smew.biogeochem_balance(
-        n, s, L, T, I, v, data_in.k_v, data_in.RAI, data_in.root_d, data_in.Zr, r_het, r_aut, D, temp_soil, 
+        n, s, L, T, I, v, k_v, data_in.RAI, data_in.root_d, data_in.Zr, r_het, r_aut, D, temp_soil, 
         data_in.pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, data_in.Si_in, data_in.CaCO3_in, data_in.MgCO3_in, 
         data_in.M_rock_in, data_in.t_app, data_in.mineral, data_in.rock_f_in, d_in, psd_perc_in, data_in.SSA_in, data_in.diss_f, dt, conv_Al, conv_mol, keyword_add,
         pH_method=pH_method, reapply=reapply, ic_al_cap=ic_al_cap, ic_al_hold=ic_al_hold,

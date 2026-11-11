@@ -62,13 +62,15 @@ def conc_to_f_CEC(conc_in,pH_in,soil,conv_mol,conv_Al, T_K=None):
 #------------------------------------------------------------------------------
  # CEC fractions to conc 
     
-def f_CEC_to_conc(f_CEC_in, pH_in, soil, conv_mol,conv_Al, T_K=None):
+def f_CEC_to_conc(f_CEC_in, pH_in, soil, conv_mol,conv_Al, T_K=None, K_CEC=None):
+    # K_CEC: optional [K_Ca_Mg, K_Ca_K, K_Ca_Na, K_Ca_Al, K_Ca_H] (e.g. from
+    # calibrate_K_CEC) in place of the texture-class table; soil is then unused.
             
     #pH
     H = 10**(-pH_in)*conv_mol 
     
     #constants 
-    K_CEC = smew.K_GT_CEC(soil,conv_mol) #CEC Gaines-Thomas
+    K_CEC = smew.K_GT_CEC(soil,conv_mol) if K_CEC is None else list(K_CEC) #CEC Gaines-Thomas
     [K_Ca_Mg, K_Ca_K, K_Ca_Na, K_Ca_Al, K_Ca_H] = K_CEC
     [K1, K2, K3, K4] = smew.K_Al(conv_mol, T_K) #Al speciation
 
@@ -182,6 +184,49 @@ def f_CEC_and_conc_to_K(f_CEC_in, conc_in, pH_in, soil, conv_mol,conv_Al, T_K=No
     K_CEC = [K_Ca_Mg, K_Ca_K, K_Ca_Na, K_Ca_Al, K_Ca_H]
         
     return(K_CEC)
+
+#------------------------------------------------------------------------------
+ # Site calibration from a measured soil solution, with the table as fallback
+
+def calibrate_K_CEC(f_CEC_in, conc_in, pH_in, table_soil, conv_mol, conv_Al, T_K=None):
+    """Exchange constants from paired exchanger fractions and porewater, per cation.
+
+    f_CEC_and_conc_to_K needs both f and conc of a cation; where one is missing this
+    keeps the texture-class value K_GT_CEC(table_soil) (table_soil: any class in the
+    table, e.g. "sandy loam" for the sand group). Ca-H is always calibrated: it sets
+    the solution Ca from the exchanger at the given pH (f_CEC_to_conc), and the
+    table value can be orders of magnitude off a given soil.
+
+    A cation measured in solution but not on the exchanger (Na at ESALQ: f_Na = 0)
+    gets f_Na from the table constant and the solution, taken from f_Ca. f_Na = 0
+    with Na = 0 is degenerate for the log-variable solver in biogeochem (it fails on
+    the first large rain), so measured traces matter.
+
+    f_CEC_in [Ca, Mg, K, Na, Al, H], conc_in [Ca, Mg, K, Na, Al_w] in model units
+    (mol-conv/l, Al_w in conv_Al units), pH_in the soil-solution pH.
+    Returns (f_CEC, K_CEC, calibrated): fractions (summing to 1), the constants, and
+    a dict naming which constants were calibrated.
+    """
+    f = np.array(f_CEC_in, dtype=float)
+    c = np.array(conc_in, dtype=float)
+    if f[0] <= 0 or c[0] <= 0 or f[5] <= 0:
+        raise ValueError("calibrate_K_CEC needs f_Ca, Ca and f_H > 0")
+    table = list(smew.K_GT_CEC(table_soil, conv_mol))
+    # Na: measured in solution, not on the exchanger -> f_Na from the table constant
+    if f[3] <= 0 and c[3] > 0:
+        f_Ca0 = f[0]                      # f_Na is taken from f_Ca, which it depends on
+        for _ in range(50):
+            f[3] = c[3] / np.sqrt((c[0] / (f_Ca0 - f[3])) * table[2])
+        f[0] = f_Ca0 - f[3]
+    safe_f = np.where(f > 0, f, 1.0)
+    safe_c = np.where(c > 0, c, 1.0)
+    cal = smew.f_CEC_and_conc_to_K(safe_f, safe_c, pH_in, table_soil, conv_mol, conv_Al, T_K)
+    names = ["Ca_Mg", "Ca_K", "Ca_Na", "Ca_Al", "Ca_H"]
+    have = [f[1] > 0 and c[1] > 0, f[2] > 0 and c[2] > 0, f_CEC_in[3] > 0 and c[3] > 0,
+            f[4] > 0 and c[4] > 0, True]
+    K_CEC = [cal[j] if have[j] else table[j] for j in range(5)]
+    return f / f.sum(), K_CEC, dict(zip(names, have))
+
 
 #------------------------------------------------------------------------------
  # Input: Total (Ca, Mg, K, Na) and Al_w

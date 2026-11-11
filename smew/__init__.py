@@ -48,6 +48,7 @@ from smew.ic import (
     f_CEC_to_conc,
     total_to_f_CEC_and_conc,
     f_CEC_and_conc_to_K,
+    calibrate_K_CEC,
     Amann,
     Kelland
 )
@@ -76,6 +77,7 @@ from smew.organic_carbon import (
 
 from smew.vegetation import (
     veg,
+    veg_calendar,
     up_act
 )
 

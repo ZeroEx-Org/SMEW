@@ -9,7 +9,11 @@ import warnings
 from statistics import mean
 from scipy.optimize import brentq
 
-def respiration(ADD, SOC_in, CO2_air_in, ratio_aut_het, soil, s, v, k_v, Zr, temp_soil,dt,conv_mol, tau_OC=None):
+def respiration(ADD, SOC_in, CO2_air_in, ratio_aut_het, soil, s, v, k_v, Zr, temp_soil,dt,conv_mol, tau_OC=None, n_in=None):
+    # k_v: scalar or per-step full-canopy biomass [g/m2] (crop calendar, smew.veg_calendar).
+    # n_in: porosity [-] replacing the texture-class value (same as moisture_balance);
+    #   None keeps the class value. It sets the CO2 diffusivity D.
+    k_v = np.broadcast_to(np.asarray(k_v, dtype=float), np.shape(v))
       
     # Preallocating the variables
     f_s = np.zeros(len(s))
@@ -20,6 +24,8 @@ def respiration(ADD, SOC_in, CO2_air_in, ratio_aut_het, soil, s, v, k_v, Zr, tem
     #constants
     [MM_Mg, MM_Ca, MM_Na, MM_K, MM_Si, MM_C, MM_Anions, MM_Al]=smew.MM(conv_mol)
     [s_h, s_w, s_i, b, K_s, n] = smew.soil_const(soil) 
+    if n_in is not None:
+        n = n_in
     r = 0.7 # [-]: Fraction of carbon that goes into respiration
     CO2_atm = smew.CO2_atm(conv_mol) # [mol-conv/l]
     D_0 = smew.D_0() #free-air diffusion [m2/d]
@@ -79,7 +85,7 @@ def respiration(ADD, SOC_in, CO2_air_in, ratio_aut_het, soil, s, v, k_v, Zr, tem
                 return acc/len(s) - target
             
             # the old step-0 formula, kept as the starting guess and as the fallback
-            den0 = r*Zr*f_s[0]*f_T[0]*SOC[0]*(1 + ratio_aut_het * v[0] / k_v)
+            den0 = r*Zr*f_s[0]*f_T[0]*SOC[0]*(1 + ratio_aut_het * v[0] / k_v[0])
             k0 = MM_C*Fs_in/den0 if den0 > 0 else 1/(10*365) # [1/d]
             
             # widen a bracket around the guess until the residual changes sign, then bisect
