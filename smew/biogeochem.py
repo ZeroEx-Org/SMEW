@@ -447,6 +447,20 @@ def _jacobian_8log_numba(
 # Resolving the constants
 # ---------------------------------------------------------------------------
 
+def _diss_per_mineral(diss_f, number_min, has_rock):
+    """diss_f as one factor per mineral: a scalar is broadcast; a per-mineral list must
+    match the minerals -- except without rock (control runs), where the model carries one
+    placeholder mineral and the factors are irrelevant."""
+    d = np.atleast_1d(np.asarray(diss_f, dtype=float))
+    if d.size == 1:
+        return np.full(number_min, d[0])
+    if d.size == number_min:
+        return d.copy()
+    if not has_rock:
+        return np.full(number_min, d[0])
+    raise ValueError(f"diss_f has {d.size} values for {number_min} minerals")
+
+
 def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
                     M_rock_in, t_app, d_in, dt, diss_f, conv_mol, conv_Al,
                     gamma_on=False, gamma_picard=0,
@@ -599,7 +613,7 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
         min_st=min_st, K_sp=K_sp,
         # scalar (all minerals) or one factor per mineral, e.g. a glass whose rate law is less
         # constrained than the crystalline phases'; a scalar is bit-identical to before
-        diss_f=np.broadcast_to(np.asarray(diss_f, dtype=float), (number_min,)).copy(),
+        diss_f=_diss_per_mineral(diss_f, number_min, has_rock),
         rho_rock=3 * 1e6, a=a, b=b, M_iner=0.0,
         n_d_cl=(len(d_in) * n_blocks) if has_rock else 1,
         tt_app=int(t_app / dt) if has_rock else 0,

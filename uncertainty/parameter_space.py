@@ -138,7 +138,9 @@ class SmewInputBuilder:
                                                            Zr=self.space.fixed["Zr"]["value"], params=p)
         return self._forcing[key]
 
-    def run_inputs(self, v, unit, variant="V0_baseline"):
+    def run_inputs(self, v, unit, variant="V0_baseline", control=False):
+        """control=True: the counterfactual run of the same Unit and draw, without rock
+        (EW v1.3 Eq. 1; Module Eq. 2 treatment effect)."""
         sp, fx = self.space, self.space.fixed
         var = sp.variants[variant] or {}
         forcing = self.forcing(v)
@@ -162,7 +164,7 @@ class SmewInputBuilder:
         inp = dict(self.base, **st["input_data"])
         inp.update(soil=fixed["soil"], Zr=fixed["Zr"], rho_bulk=v["rho_bulk"],
                    SOC_perc=soil["OM"] / 10.0 / OM_TO_OC, ADD=fixed["ADD"],
-                   M_rock_in=fixed["M_rock_in"], t_app=v["t_app"], mineral=mineral,
+                   M_rock_in=0.0 if control else fixed["M_rock_in"], t_app=v["t_app"], mineral=mineral,
                    rock_f_in=np.array(fixed["rock_f_in"]), SSA_in=fixed["SSA_in"],
                    diss_f=np.array(diss), RAI=fixed["RAI"], root_d=fixed["root_d"],
                    Si_in=0.0, CaCO3_in=0.0, MgCO3_in=0.0)
@@ -172,6 +174,6 @@ class SmewInputBuilder:
         if "sec_phases" in run:
             run["sec_phases"] = tuple(run["sec_phases"])
         kw.update(run)
-        meta = dict(unit=unit, variant=variant, pCO2_ppm=float(ppm), charge_ok=st["charge_ok"],
+        meta = dict(unit=unit, variant=variant, control=control, pCO2_ppm=float(ppm), charge_ok=st["charge_ok"],
                     cation_over_alk=st["cation_over_alk"], pH_solution=inp["pH_in"])
         return inp, kw, meta
