@@ -33,7 +33,10 @@ from smew.hydroclimatic import (
     temp,
     ET0,
     rain_stoc,
-    rain_stoc_season
+    rain_stoc_season,
+    soil_temp_obs,
+    ET0_obs,
+    forcing_obs
 )
 
 from smew.stoch_lambda_alpha import (

@@ -407,7 +407,7 @@ def read_input_data(project_name, value_col):
 
 def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
              freeze_on=False, rain=None, sec_phases=(), fe_mode="tracer",
-             carb_scheme="legacy", sec_A_seed=None):
+             carb_scheme="legacy", sec_A_seed=None, forcing=None):
     """Run the full SMEW pipeline for a project data sheet.
 
     interpolate_frozen : rewrite the 13 series listed below across frozen steps.
@@ -428,6 +428,13 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     sec_phases, fe_mode, carb_scheme, sec_A_seed : passed to smew.biogeochem_balance (S1-S4).
         The defaults are bit-identical to runs without secondary phases. Fe(III)
         phases need fe_mode="oxic" and carbonates need carb_scheme="sec".
+    forcing : observed climate, the dict from uncertainty.ClimateForcing.smew_forcing
+        (keys temp_air, temp_soil, temp_min, temp_max, ET0, rain on the model grid,
+        n_days, day1). It replaces the Climatic-sheet sinusoid (smew.temp), the
+        sheet-based ET0 and the stochastic rain, and sets the run length to n_days
+        (n_years then only drives the yearly printout). The sheet's day1 must agree
+        with the forcing's start within 1 day (leap years); the forcing's is used.
+        None (default) keeps the sheet-driven forcing.
     """
     print('--------------------------------------------------------------------------------------')
     print('Running SMEW for',project_name,'...')
@@ -442,6 +449,14 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
 
     t_end = 1*365 * data_in.n_years # [d]: number of simulated days
     dt = 1/(24*6) # [time resolution (d)]
+    if forcing is not None:
+        # observed forcing: the run covers exactly the forcing period
+        if rain is not None:
+            raise ValueError("pass rain inside forcing, not both")
+        if abs(int(forcing['day1']) - int(data_in.day1)) > 1:
+            raise ValueError(f"sheet day1 {data_in.day1} vs forcing start doy {forcing['day1']}")
+        data_in.day1 = int(forcing['day1'])
+        t_end = int(forcing['n_days'])
     t=np.arange(0,t_end,dt)
 
     #units
@@ -466,17 +481,27 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
 
     wind = 1*np.ones(len(t)) #[m/s]
 
-    #temp [Celsius]
-    [temp_air,temp_soil,temp_min,temp_max] = smew.temp(latitude, data_in.temp_av, data_in.temp_ampl_yr, data_in.temp_ampl_d, data_in.Zr,t_end,dt,data_in.day1)
+    if forcing is not None:
+        temp_air, temp_soil, temp_min, temp_max, ET0, rain = (
+            np.asarray(forcing[k], dtype=float) for k in
+            ('temp_air', 'temp_soil', 'temp_min', 'temp_max', 'ET0', 'rain'))
+        for name, arr in (('temp_soil', temp_soil), ('ET0', ET0), ('rain', rain)):
+            if len(arr) != len(t):
+                raise ValueError(f"forcing {name} has {len(arr)} steps, the run has {len(t)}")
+    else:
+        #temp [Celsius]
+        [temp_air,temp_soil,temp_min,temp_max] = smew.temp(latitude, data_in.temp_av, data_in.temp_ampl_yr, data_in.temp_ampl_d, data_in.Zr,t_end,dt,data_in.day1)
 
-    #ET0 [m/d]
-    ET0 = smew.ET0(latitude,data_in.altitude,temp_air,temp_soil,temp_min,temp_max, wind,data_in.albedo,data_in.Zr,data_in.coastal,t_end,dt,data_in.day1)
+        #ET0 [m/d]
+        ET0 = smew.ET0(latitude,data_in.altitude,temp_air,temp_soil,temp_min,temp_max, wind,data_in.albedo,data_in.Zr,data_in.coastal,t_end,dt,data_in.day1)
 
 
     #stochastic rain with seasonality [m] (only works with multi-year)
     alfa_rain = data_in.alfa_rain*10**(-3) # Convert from mm to m
     # day1 must be passed so the monthly lambda/alfa align with the start month
-    if rain is None:
+    if forcing is not None:
+        pass  # rain already set from the observed forcing
+    elif rain is None:
         rain = smew.rain_stoc_season(data_in.lambda_rain, alfa_rain, t_end, dt, data_in.day1, seed=seed)
     elif len(rain) != len(t):
         raise ValueError(f"rain has {len(rain)} steps, the run has {len(t)}")
@@ -625,6 +650,8 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     # include parameters not returned by biogeochem
     data['t'] = t
     data['rain'] = rain
+    data['ET0'] = ET0
+    data['forcing_params'] = None if forcing is None else forcing.get('params')
     data['v'] = v
     data['s_filtered'] = s_filtered
     data['value_col'] = input_data.get('value_col')

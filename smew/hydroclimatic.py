@@ -175,3 +175,145 @@ def rain_stoc_season(lamda, alfa, t_end, dt, day1, seed = None):
                     break # t_event is monotonic, so every later draw is past month end
             rain = np.append(rain, rain_month)
     return rain
+
+#--------------------------------------------------------------------------------------------------
+# observed forcing: measured daily weather in place of the sinusoid of temp() and the
+# stochastic rain of rain_stoc_season(). The credited Monte Carlo (Isometric module v1.0,
+# R-8GG6-0) is run with the forcing actually observed during the Reporting Period.
+
+def soil_temp_obs(temp_air_d, Zr, TD=0.203, z_bot=4.0, dz=0.02, spinup_days=365):
+    """Depth-averaged soil temperature over 0..Zr from a daily air-temperature series.
+
+    temp() can only damp a pure sinusoid analytically. Here the same physics -- 1-D heat
+    conduction with the air temperature imposed at the surface and the same thermal
+    diffusivity TD [mm^2/s] -- is solved numerically (backward Euler, daily step,
+    zero-flux base at z_bot [m], which is ~3 damping depths of the annual wave), so any
+    measured series can be used. For a sinusoidal input it converges to temp()'s
+    temp_soil (tests/check_forcing.py). The profile starts at the series mean and is spun
+    up by cycling the first `spinup_days` once.
+
+    temp_air_d : daily mean air temperature [degC], no NaN.  Zr : layer depth [m].
+    Returns the daily depth-averaged soil temperature [degC], same length as temp_air_d.
+    """
+    temp_air_d = np.asarray(temp_air_d, dtype=float)
+    if np.isnan(temp_air_d).any():
+        raise ValueError("temp_air_d contains NaN: gap-fill it first")
+    K = TD / 1e6 * 86400              # [m^2/d]
+    z = np.arange(dz, z_bot + dz / 2, dz)   # unknown nodes; the surface node z=0 is the BC
+    nz = len(z)
+    r = K * 1.0 / dz**2               # dt = 1 d
+    # tridiagonal system (backward Euler): -r T[k-1] + (1+2r) T[k] - r T[k+1] = T_old[k]
+    lower = np.full(nz, -r); diag = np.full(nz, 1 + 2 * r); upper = np.full(nz, -r)
+    diag[-1] = 1 + r                  # zero-flux base (mirror node)
+    ab = np.zeros((3, nz)); ab[0, 1:] = upper[:-1]; ab[1] = diag; ab[2, :-1] = lower[1:]
+    from scipy.linalg import solve_banded
+    # depth-average weights over 0..Zr (trapezoid on the full grid incl. the surface node)
+    zz = np.concatenate(([0.0], z))
+    w = np.zeros(len(zz))
+    inside = zz <= Zr + 1e-12
+    idx = np.where(inside)[0]
+    for a, b in zip(idx[:-1], idx[1:]):
+        h = zz[b] - zz[a]; w[a] += h / 2; w[b] += h / 2
+    if zz[idx[-1]] < Zr:              # partial last interval
+        a = idx[-1]; h = Zr - zz[a]; w[a] += h / 2; w[a + 1] += h / 2
+    w /= w.sum()
+
+    T = np.full(nz, temp_air_d.mean())
+    n_spin = min(spinup_days, len(temp_air_d))
+    out = np.empty(len(temp_air_d))
+    for phase, series in (("spin", temp_air_d[:n_spin]), ("run", temp_air_d)):
+        for i, Ts in enumerate(series):
+            rhs = T.copy(); rhs[0] += r * Ts
+            T = solve_banded((1, 1), ab, rhs)
+            if phase == "run":
+                out[i] = w[0] * Ts + w[1:] @ T
+    return out
+
+
+def ET0_obs(latitude, altitude, doy, temp_min_d, temp_max_d, rh_min_d=None, rh_max_d=None,
+            sol_rad_d=None, wind_d=2.0, albedo=0.23, coastal=False):
+    """Daily FAO-56 Penman-Monteith reference ET [m/d] from measured daily weather.
+
+    latitude [rad], altitude [m], doy = day of year of each day (1..366).
+    Mean temperature is (Tmin+Tmax)/2 and es the mean of es(Tmin), es(Tmax) (FAO-56 Eq. 12).
+    ea comes from RHmin/RHmax when given (FAO-56 Eq. 17), else from Tmin (Eq. 48), as in ET0().
+    sol_rad_d [MJ m-2 d-1]: None estimates Rs from the temperature range (FAO-56 Eq. 50,
+    kRs 0.16 interior / 0.19 coastal), the FAO-56 procedure for missing radiation; pass
+    measured Rs only if the pyranometer is trusted. wind_d [m/s at 2 m]: scalar or array,
+    2 m/s is the FAO-56 default when wind is missing or unreliable. albedo 0.23 is the
+    FAO-56 grass reference value (ET0 is by definition the grass reference; the crop enters
+    through v/k_v in moisture_balance).
+    """
+    tmin = np.asarray(temp_min_d, dtype=float); tmax = np.asarray(temp_max_d, dtype=float)
+    n = len(tmin)
+    doy = np.asarray(doy, dtype=int)
+    wind = np.broadcast_to(np.asarray(wind_d, dtype=float), (n,))
+    out = np.empty(n)
+    atm_p = eto.atm_pressure(altitude)
+    psy = eto.psy_const(atm_p)
+    for i in range(n):
+        tmean = 0.5 * (tmin[i] + tmax[i])
+        es_min, es_max = eto.svp_from_t(tmin[i]), eto.svp_from_t(tmax[i])
+        es = 0.5 * (es_min + es_max)
+        if rh_min_d is not None and rh_max_d is not None \
+                and np.isfinite(rh_min_d[i]) and np.isfinite(rh_max_d[i]):
+            ea = eto.avp_from_rhmin_rhmax(es_min, es_max, rh_min_d[i], rh_max_d[i])
+        else:
+            ea = eto.avp_from_tmin(tmin[i])
+        sd = eto.sol_dec(doy[i])
+        ra = eto.et_rad(latitude, sd, eto.sunset_hour_angle(latitude, sd), eto.inv_rel_dist_earth_sun(doy[i]))
+        rso = eto.cs_rad(altitude, ra)
+        if sol_rad_d is None or not np.isfinite(sol_rad_d[i]):
+            rs = eto.sol_rad_from_t(ra, rso, tmin[i], tmax[i], coastal)
+        else:
+            rs = min(sol_rad_d[i], rso)
+        rn = eto.net_rad(eto.net_in_sol_rad(rs, albedo),
+                         eto.net_out_lw_rad(tmin[i] + 273.15, tmax[i] + 273.15, rs, rso, ea))
+        out[i] = eto.fao56_penman_monteith(rn, tmean + 273.15, wind[i], es, ea,
+                                           eto.delta_svp(tmean), psy, 0)
+    return np.maximum(out, 0.0) / 1000
+
+
+def forcing_obs(latitude, altitude, Zr, dt, doy, temp_min_d, temp_max_d, rain,
+                rh_min_d=None, rh_max_d=None, sol_rad_d=None, wind_d=2.0, albedo=0.23,
+                coastal=False, temp_soil_offset=0.0):
+    """Observed hydroclimatic forcing on the model grid, the observed-data twin of
+    temp() + ET0() + rain_stoc_season().
+
+    All *_d inputs are daily (one value per day, same length, no NaN in T): the run lasts
+    t_end = len(doy) days and the grid is np.arange(0, t_end, dt), with 1/dt an integer.
+    rain [m]: either per model step (len = t_end/dt, e.g. a measured counter binned to
+    the grid) or daily totals (len = t_end days), which are put as one pulse at the
+    start of each day, like the event pulses of rain_stoc_season.
+    temp_soil_offset [degC] is added to the depth-averaged soil temperature (an MC
+    parameter: soil vs air temperature is not measured on site).
+
+    Returns temp_air, temp_soil, temp_min, temp_max [degC], ET0 [m/d], rain [m per step],
+    every array of length t_end/dt; the daily values are held constant within the day,
+    as in temp(), which also has no diurnal cycle.
+    """
+    spd = 1.0 / dt
+    if abs(spd - round(spd)) > 1e-9:
+        raise ValueError("1/dt must be an integer number of steps per day")
+    spd = int(round(spd))
+    tmin = np.asarray(temp_min_d, dtype=float); tmax = np.asarray(temp_max_d, dtype=float)
+    n = len(tmin)
+    if len(tmax) != n or len(doy) != n:
+        raise ValueError("daily inputs must all have the same length")
+    if np.isnan(tmin).any() or np.isnan(tmax).any():
+        raise ValueError("temp_min_d/temp_max_d contain NaN: gap-fill them first")
+    tair_d = 0.5 * (tmin + tmax)
+    tsoil_d = soil_temp_obs(tair_d, Zr) + temp_soil_offset
+    et0_d = ET0_obs(latitude, altitude, doy, tmin, tmax, rh_min_d, rh_max_d, sol_rad_d,
+                    wind_d, albedo, coastal)
+    hold = lambda x: np.repeat(np.asarray(x, dtype=float), spd)  # noqa: E731
+    rain = np.asarray(rain, dtype=float)
+    if len(rain) == n * spd:
+        rain_g = rain.copy()
+    elif len(rain) == n:
+        rain_g = np.zeros(n * spd); rain_g[::spd] = rain
+    else:
+        raise ValueError(f"rain has {len(rain)} values: expected {n} days or {n*spd} steps")
+    if np.isnan(rain_g).any() or (rain_g < 0).any():
+        raise ValueError("rain contains NaN or negative values")
+    return hold(tair_d), hold(tsoil_d), hold(tmin), hold(tmax), hold(et0_d), rain_g
