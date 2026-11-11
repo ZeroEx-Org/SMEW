@@ -406,7 +406,8 @@ def read_input_data(project_name, value_col):
     return input_data
 
 def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
-             freeze_on=False, rain=None):
+             freeze_on=False, rain=None, sec_phases=(), fe_mode="tracer",
+             carb_scheme="legacy", sec_A_seed=None):
     """Run the full SMEW pipeline for a project data sheet.
 
     interpolate_frozen : rewrite the 13 series listed below across frozen steps.
@@ -424,6 +425,9 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     rain : rainfall [m per step] on the run's grid, np.arange(0, t_end, dt), e.g.
         observed station data. None keeps the stochastic series from the Rain sheet
         (rain_stoc_season), and seed is then the only thing that sets it.
+    sec_phases, fe_mode, carb_scheme, sec_A_seed : passed to smew.biogeochem_balance (S1-S4).
+        The defaults are bit-identical to runs without secondary phases. Fe(III)
+        phases need fe_mode="oxic" and carbonates need carb_scheme="sec".
     """
     print('--------------------------------------------------------------------------------------')
     print('Running SMEW for',project_name,'...')
@@ -478,9 +482,25 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         raise ValueError(f"rain has {len(rain)} steps, the run has {len(t)}")
 
     #vegetation [g/m2]
-    v_in = 0
+    # Optional Plant-sheet rows: v_in (biomass at t0_v; absent or empty -> 0, which is a
+    # fixed point of smew.veg, i.e. no vegetation -- the historical behaviour),
+    # t_harvest (day of year of a yearly harvest) and v_harvest (biomass left after it).
+    v_in = getattr(data_in, 'v_in', 0)
+    v_in = 0 if pd.isna(v_in) else float(v_in)
     t0_v = data_in.t0_v-data_in.day1
-    v = smew.veg(v_in, data_in.T_v, data_in.k_v, t0_v, temp_soil, dt)
+    doy_harvest = getattr(data_in, 't_harvest', np.nan)
+    t_harvest = ()
+    if pd.notna(doy_harvest):
+        first = (float(doy_harvest) - data_in.day1) % 365   # simulation day of the first harvest
+        t_harvest = np.arange(first, t_end, 365)
+    v = smew.veg(v_in, data_in.T_v, data_in.k_v, t0_v, temp_soil, dt,
+                 t_harvest=t_harvest, v_harvest=float(getattr(data_in, 'v_harvest', 0) or 0))
+
+    # Optional Plant-sheet rows v_f_Ca, v_f_Mg, v_f_K, v_f_Si: measured tissue contents
+    # [g/kg dry biomass] for the uptake demand. Absent/empty rows keep the smew default.
+    plant_f = np.array([getattr(data_in, f'v_f_{el}', np.nan) for el in ('Ca', 'Mg', 'K', 'Si')],
+                       dtype=float) / 1000
+    plant_f = None if np.all(np.isnan(plant_f)) else plant_f
 
     #moisture balance (I, Q [m], L, T, E [m/d])
     [s, s_w, s_i, I, L, T, E, Q, Irr, n] = smew.moisture_balance(
@@ -580,7 +600,9 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         n, s, L, T, I, v, data_in.k_v, data_in.RAI, data_in.root_d, data_in.Zr, r_het, r_aut, D, temp_soil, 
         data_in.pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, data_in.Si_in, data_in.CaCO3_in, data_in.MgCO3_in, 
         data_in.M_rock_in, data_in.t_app, data_in.mineral, data_in.rock_f_in, d_in, psd_perc_in, data_in.SSA_in, data_in.diss_f, dt, conv_Al, conv_mol, keyword_add,
-        pH_method=pH_method, reapply=reapply, ic_al_cap=ic_al_cap, ic_al_hold=ic_al_hold)
+        pH_method=pH_method, reapply=reapply, ic_al_cap=ic_al_cap, ic_al_hold=ic_al_hold,
+        sec_phases=sec_phases, fe_mode=fe_mode, carb_scheme=carb_scheme, plant_f=plant_f,
+        sec_A_seed=sec_A_seed)
 
     # Interpolate zeros during frozen periods
     #
