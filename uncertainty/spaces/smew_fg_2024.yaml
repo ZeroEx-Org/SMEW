@@ -15,6 +15,20 @@ ph_method: CaCl2            # the lab pH used as the model pH (decision 33)
 n_years_forcing: ["2024-09-01", "2026-08-31"]   # observed AWN forcing (ClimateForcing)
 control_unit: FG-C-2024-09
 
+# project-level choices (vault note decision 37, 2026-11-11)
+project:
+  nfz_depth_m: 0.30            # accounting plane = SMEW box base (decision 7)
+  lysimeter_depth_m: 0.30      # DEFAULT: results.porewater depth_cm is empty; taken as the plane
+  eta_river_ocean: 1.0         # River and Ocean Losses kept outside this model (not applied)
+  control_type: bau            # business-as-usual control (decision 16): no liming term
+  reporting_period_days: 365   # RP1 = first 365 days from the forcing start
+  placeholders:                # Stage 0 items kept for later, NOT modelled now
+    - "pH-dependent CEC (cec_fraction stays the structural factor)"
+    - "nitrification / NonCarbonicNeut = 0"
+    - "dt convergence: checked per smoke case by the launch gate (dt halving)"
+    - "box vs column (MIN3P) comparison"
+units: [FG-TU-T, FG-TAR1-T, FG-TAR2-T, FG-TMR-T, FG-T14U-T, FG-T15U-T]
+
 factors:
   # ---- measured state: drawn from the Step 1 bootstrap / control porewater -------------
   soil_draw:        {category: M, scope: L, dist: draw, group: soil_state,
@@ -64,6 +78,7 @@ factors:
 # ---- fixed (F): one documented value ---------------------------------------------------
 fixed:
   Zr: {value: 0.30, unit: m, source: "decision 7/19: 30 cm accounting plane"}
+  altitude: {value: 650.0, unit: m, source: "data sheet; awn.devices has no elevation for FG"}
   M_rock_in: {value: 500.0, unit: g/m2, source: "5 t/ha every field (decision 31)"}
   mineral: {value: [ni_slag_glass, forsterite], source: "XRD Barro Alto slag: glass 80.9 +-0.3, forsterite 19.1 +-0.2 wt%"}
   rock_f_in: {value: [0.809, 0.191]}

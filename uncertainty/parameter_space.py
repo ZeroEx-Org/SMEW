@@ -138,12 +138,14 @@ class SmewInputBuilder:
                                                            Zr=self.space.fixed["Zr"]["value"], params=p)
         return self._forcing[key]
 
-    def run_inputs(self, v, unit, variant="V0_baseline", control=False):
+    def run_inputs(self, v, unit, variant="V0_baseline", control=False, forcing=None):
         """control=True: the counterfactual run of the same Unit and draw, without rock
-        (EW v1.3 Eq. 1; Module Eq. 2 treatment effect)."""
+        (EW v1.3 Eq. 1; Module Eq. 2 treatment effect).
+        forcing: a ready forcing (credited MC: cf.smew_forcing(..., params=cf.sample(rng)),
+        gap-fill errors included); None builds it from the 4 systematic climate factors in v."""
         sp, fx = self.space, self.space.fixed
         var = sp.variants[variant] or {}
-        forcing = self.forcing(v)
+        forcing = self.forcing(v) if forcing is None else forcing
         T_K = float(np.mean(forcing["temp_soil"])) + 273.15
         soil = self.soil[unit].loc[self._pick(self.order[unit], v["soil_draw"])].to_dict()
         ctl_u = sp.spec["control_unit"]
@@ -169,7 +171,8 @@ class SmewInputBuilder:
                    diss_f=np.array(diss), RAI=fixed["RAI"], root_d=fixed["root_d"],
                    Si_in=0.0, CaCO3_in=0.0, MgCO3_in=0.0)
         kw = dict(crops=crops, porosity="measured", forcing=forcing, K_CEC=st["K_CEC"],
-                  co2_air=st["co2_air"], Ks_mult=v["Ks_mult"], interpolate_frozen=False)
+                  co2_air=st["co2_air"], Ks_mult=v["Ks_mult"], interpolate_frozen=False,
+                  dt=self.dt)
         run = dict(var.get("run") or {})
         if "sec_phases" in run:
             run["sec_phases"] = tuple(run["sec_phases"])

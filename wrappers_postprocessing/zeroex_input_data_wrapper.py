@@ -352,7 +352,9 @@ def soil_texture_classifier(sand, clay):
     
     return soil_type
 
-def read_input_data(project_name, value_col):
+def read_input_data(project_name, value_col, input_file_name=None):
+    # input_file_name: a sheet path that does not follow Projects/<name>/Data_Sheet_<name>.xlsx
+    # (e.g. Projects/Earthstone/Data_Sheet_Earthstone_FG.xlsx); None keeps the convention.
     print('--------------------------------------------------------------------------------------')
     print('Reading input files for',project_name,'...')
 
@@ -362,7 +364,8 @@ def read_input_data(project_name, value_col):
     input_data['value_col'] = value_col
 
     repo_root = pathlib.Path(__file__).resolve().parents[1]
-    input_file_name = repo_root / 'Projects' / project_name / f'Data_Sheet_{project_name}.xlsx'
+    if input_file_name is None:
+        input_file_name = repo_root / 'Projects' / project_name / f'Data_Sheet_{project_name}.xlsx'
 
     # Read single value inputs
     climate_inputs = pd.read_excel(input_file_name,sheet_name='Climatic',usecols=['Parameter',value_col])
@@ -408,7 +411,8 @@ def read_input_data(project_name, value_col):
 def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
              freeze_on=False, rain=None, sec_phases=(), fe_mode="tracer",
              carb_scheme="legacy", sec_A_seed=None, crops=None, porosity=None,
-             forcing=None, K_CEC=None, co2_air=None, keyword_add=1, Ks_mult=1.0):
+             forcing=None, K_CEC=None, co2_air=None, keyword_add=1, Ks_mult=1.0,
+             dt=None, max_substeps=None):
     """Run the full SMEW pipeline for a project data sheet.
 
     interpolate_frozen : rewrite the 13 series listed below across frozen steps.
@@ -442,6 +446,10 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     co2_air : soil-air CO2 [mol-conv/l of air], the run-mean target of the respiration
         closure, e.g. from uncertainty.porewater.co2_from_alkalinity. None (default)
         keeps 10 x atmospheric.
+    dt : time step [d]; None (default) = 10 min. With `forcing`, it must be the grid the
+        forcing was built on (the launch gate halves it to test convergence).
+    max_substeps : passed to biogeochem_balance; None keeps its default (the launch gate's
+        retry raises it).
     keyword_add : 1 (default) balances background solute losses, 0 switches it off
         (a structural variant: it changes the counterfactual).
     Ks_mult : multiplier on the texture-class saturated conductivity (default 1).
@@ -468,7 +476,7 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     # ---------------------------------------- #
 
     t_end = 1*365 * data_in.n_years # [d]: number of simulated days
-    dt = 1/(24*6) # [time resolution (d)]
+    dt = 1/(24*6) if dt is None else float(dt) # [time resolution (d)]
     if forcing is not None:
         # observed forcing: the run covers exactly the forcing period
         if rain is not None:
@@ -661,7 +669,7 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         data_in.M_rock_in, data_in.t_app, data_in.mineral, data_in.rock_f_in, d_in, psd_perc_in, data_in.SSA_in, data_in.diss_f, dt, conv_Al, conv_mol, keyword_add,
         pH_method=pH_method, reapply=reapply, ic_al_cap=ic_al_cap, ic_al_hold=ic_al_hold,
         sec_phases=sec_phases, fe_mode=fe_mode, carb_scheme=carb_scheme, plant_f=plant_f,
-        sec_A_seed=sec_A_seed)
+        sec_A_seed=sec_A_seed, **({} if max_substeps is None else dict(max_substeps=int(max_substeps))))
 
     # Interpolate zeros during frozen periods
     #
