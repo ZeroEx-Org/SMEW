@@ -6,16 +6,30 @@ import numpy as np
 #------------------------------------------------------------------------------
  # vegetation growth
     
-def veg(v_in, T_v, k_v, t0_v, temp_soil,dt):
-    
+def veg(v_in, T_v, k_v, t0_v, temp_soil,dt, *, t_harvest=(), v_harvest=0.0):
+
+    # t_harvest [d, simulation time]: optional harvest days. At each, the
+    # biomass is cut back to v_harvest [g/m2] (stubble/regrowth left in the
+    # field) and logistic growth restarts from it -- e.g. a ratoon crop like
+    # sugarcane. The cut biomass is exported: the nutrients up_act took into
+    # it do not return to the soil. Empty (default) is the original behaviour.
+    t_harvest = np.atleast_1d(np.asarray(t_harvest, dtype=float))
+    if len(t_harvest) and not v_harvest > 0:
+        raise ValueError("v_harvest must be > 0: v = 0 is a fixed point of the "
+                         "logistic growth, so nothing would regrow after harvest")
+    i_harvest = set(int(round(th/dt)) for th in t_harvest)
+
     v = np.zeros(len(temp_soil))
     i_in = int(t0_v/dt)
     v[i_in] = v_in
-    
+
     for i in range(i_in+1, len(temp_soil)):
-        
-        v[i] = v[i-1] + (6/(T_v*k_v))*v[i-1]*(k_v-v[i-1])*dt           
-          
+
+        if i in i_harvest:
+            v[i] = min(v_harvest, v[i-1])
+        else:
+            v[i] = v[i-1] + (6/(T_v*k_v))*v[i-1]*(k_v-v[i-1])*dt
+
     return(v)
 
 #------------------------------------------------------------------------------

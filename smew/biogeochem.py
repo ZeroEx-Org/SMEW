@@ -454,7 +454,7 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
                     mg_phase="magnesite", pH_method="solution", reapply=None,
                     ic_al_cap=None, ic_al_hold="totals",
                     sec_phases=(), sec_A_seed=None, fe_mode="tracer",
-                    carb_scheme="legacy", sec_M0=None):
+                    carb_scheme="legacy", sec_M0=None, plant_f=None):
     """Every constant the run needs, looked up once.
 
     Previously these were ~30 locals resolved inline in the middle of
@@ -563,6 +563,14 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
     dry_perc = 0.1  # percent of dry mass
     xi = dry_perc * np.array([v_f_Ca / MM_Ca, v_f_Mg / MM_Mg,
                               v_f_K / MM_K, v_f_Si / MM_Si])  # [mol-conv/g_biomass]
+    # plant_f: measured tissue contents [g element / g dry biomass] for [Ca, Mg, K, Si]
+    # that replace dry_perc * plant_nutr_f() entry by entry; NaN keeps the default.
+    if plant_f is not None:
+        plant_f = np.asarray(plant_f, dtype=float)
+        if plant_f.shape != (4,) or np.any(plant_f[~np.isnan(plant_f)] < 0):
+            raise ValueError(f"plant_f must be 4 fractions [Ca, Mg, K, Si] >= 0 (NaN = default), got {plant_f}")
+        xi_meas = plant_f / np.array([MM_Ca, MM_Mg, MM_K, MM_Si])
+        xi = np.where(np.isnan(plant_f), xi, xi_meas)
 
     # carb weathering constants. The two solubility products are discarded
     # here on purpose -- they are temperature-dependent as of P5 and are
@@ -2576,7 +2584,7 @@ def step(state, params, now, prev, dt, post_application=True, rock_now=None,
 # The run
 # ---------------------------------------------------------------------------
 
-def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None):
+def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None, plant_f=None):
     '''Run the soil biogeochemistry over the whole forcing series.
 
     !!! Fe not modeled !!! -> set to zero to make the model run!!
@@ -2623,6 +2631,10 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
     overrides a phase's nucleation surface, the parameter the data cannot pin down
     and the one to sweep. See _secondary for the rate law and the limiter.
 
+    `plant_f` = [Ca, Mg, K, Si] measured plant tissue contents [g per g dry
+    biomass] for the active-uptake demand; a NaN entry keeps the default
+    (0.1 * plant_nutr_f()). None (default) is bit-identical.
+
     The `D` argument is accepted and discarded. It has never been used: the CO2
     diffusivity is recomputed below from the moisture series before D is read,
     so the value smew.respiration returns and every notebook passes in has no
@@ -2637,7 +2649,8 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
                         pH_method=pH_method, reapply=reapply,
                         ic_al_cap=ic_al_cap, ic_al_hold=ic_al_hold,
                         sec_phases=sec_phases, sec_A_seed=sec_A_seed,
-                        fe_mode=fe_mode, carb_scheme=carb_scheme, sec_M0=sec_M0)
+                        fe_mode=fe_mode, carb_scheme=carb_scheme, sec_M0=sec_M0,
+                        plant_f=plant_f)
 
     # --- forcing derived from the inputs -------------------------------------
     T_K = temp_soil + 273.15
