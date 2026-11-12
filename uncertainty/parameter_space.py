@@ -173,9 +173,24 @@ class SmewInputBuilder:
         kw = dict(crops=crops, porosity="measured", forcing=forcing, K_CEC=st["K_CEC"],
                   co2_air=st["co2_air"], Ks_mult=v["Ks_mult"], interpolate_frozen=False,
                   dt=self.dt)
-        run = dict(var.get("run") or {})
+        # every run: the baseline secondary set (decision 40), then the variant's own switches
+        run = dict(sp.spec.get("baseline_run") or {})
+        run.update(var.get("run") or {})
         if "sec_phases" in run:
             run["sec_phases"] = tuple(run["sec_phases"])
+        # Table 4 secondary factors -> per-phase multipliers / thresholds, for phases in the set
+        phases = set(run.get("sec_phases", ()))
+        mult, thr = {}, {}
+        for fac, target in (("sec_rate_carbonate", mult), ("sec_rate_clay", mult),
+                            ("sec_si_threshold_carbonate", thr)):
+            if fac in v:
+                for ph in sp.factors[fac].get("applies_to", []):
+                    if ph in phases:
+                        target[ph] = v[fac]
+        if mult:
+            run["sec_rate_mult"] = mult
+        if thr:
+            run["sec_si_threshold"] = thr
         kw.update(run)
         meta = dict(unit=unit, variant=variant, control=control, pCO2_ppm=float(ppm), charge_ok=st["charge_ok"],
                     cation_over_alk=st["cation_over_alk"], pH_solution=inp["pH_in"])

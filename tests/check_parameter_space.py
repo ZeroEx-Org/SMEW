@@ -7,6 +7,7 @@
   (d) per-mineral diss_f: scalar == array of equal values (bit-identical); [x, 0] stops
       the second mineral only
   (e) Ks_mult = 1 is bit-identical; Ks_mult > 1 drains more
+  (f) Table 4 secondary hooks: x1 / SI 0 bit-identical; rate and threshold act as expected
 """
 import os
 import sys
@@ -35,6 +36,9 @@ doc = all({"category", "scope", "dist", "source"} <= set(f) for f in sp.factors.
 check("(a) every factor documented", doc)
 check("(a) categories and scopes valid", all(f["category"] in "MCS" and f["scope"] in "GL"
                                              for f in sp.factors.values()))
+num = all(isinstance(x, (int, float)) for n in sp.names if sp.factors[n]["dist"] != "draw"
+          for x in sp.bounds(n))
+check("(a) every bound is a number (PyYAML reads 1.0e2 as a string: write 100.0)", num)
 rng_ok = all(sp.bounds(n)[0] < sp.bounds(n)[1] for n in sp.names if sp.factors[n]["dist"] != "draw")
 pos = all(sp.bounds(n)[0] > 0 for n in sp.names if sp.factors[n]["dist"] == "loguniform")
 check("(a) lo < hi, log-uniform bounds > 0", rng_ok and pos)
@@ -79,6 +83,25 @@ m1 = smew.moisture_balance(rain, 0.3, "loam", ET0, v, 1000.0, 1, 0.5, 365, 1 / 2
 m5 = smew.moisture_balance(rain, 0.3, "loam", ET0, v, 1000.0, 1, 0.5, 365, 1 / 24, temp, False, -1.0, 5.0)
 check("(e) Ks_mult = 1 bit-identical", all(np.array_equal(x, y) for x, y in zip(m0, m1)))
 check("(e) Ks_mult = 5 drains more", m5[4].sum() > m0[4].sum())
+
+# (f) Model module Table 4 secondary hooks, on a calcite-forming synthetic run
+kwc = dict(kw, mineral=["wollastonite"], rock_f_in=np.array([1.0]), carb_scheme="sec",
+           sec_phases=("calcite",), M_rock_in=5000.0)
+def calcite(**x):
+    d = smew.biogeochem_balance(**dict(kwc, **x))
+    return float(np.asarray(d["M_sec"])[0, -1])
+c0 = calcite()
+c1 = calcite(sec_rate_mult={"calcite": 1.0}, sec_si_threshold={"calcite": 0.0})
+check("(f) defaults x1 / SI 0 are bit-identical", c0 == c1 and c0 > 0)
+c_slow, c_fast = calcite(sec_rate_mult={"calcite": 0.01}), calcite(sec_rate_mult={"calcite": 100.0})
+check("(f) rate multiplier: slower forms less, faster at least as much", c_slow < c0 <= c_fast * (1 + 1e-9))
+c_thr = calcite(sec_si_threshold={"calcite": 1.0})
+check("(f) SI threshold 1: less calcite than at saturation", c_thr < c0)
+try:
+    smew.biogeochem_balance(**dict(kwc, sec_si_threshold={"kaolinite": 0.5}))
+    check("(f) threshold on a phase not in the set refused", False)
+except ValueError:
+    check("(f) threshold on a phase not in the set refused", True)
 
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)

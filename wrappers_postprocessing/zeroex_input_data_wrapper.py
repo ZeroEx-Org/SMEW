@@ -412,7 +412,7 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
              freeze_on=False, rain=None, sec_phases=(), fe_mode="tracer",
              carb_scheme="legacy", sec_A_seed=None, crops=None, porosity=None,
              forcing=None, K_CEC=None, co2_air=None, keyword_add=1, Ks_mult=1.0,
-             dt=None, max_substeps=None):
+             dt=None, max_substeps=None, sec_rate_mult=None, sec_si_threshold=None):
     """Run the full SMEW pipeline for a project data sheet.
 
     interpolate_frozen : rewrite the 13 series listed below across frozen steps.
@@ -446,6 +446,9 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     co2_air : soil-air CO2 [mol-conv/l of air], the run-mean target of the respiration
         closure, e.g. from uncertainty.porewater.co2_from_alkalinity. None (default)
         keeps 10 x atmospheric.
+    sec_rate_mult, sec_si_threshold : {phase: x} passed to biogeochem_balance: rate-constant
+        multiplier per kinetic secondary phase and carbonate SI threshold (Model module
+        Table 4). None = x1 and 0.
     dt : time step [d]; None (default) = 10 min. With `forcing`, it must be the grid the
         forcing was built on (the launch gate halves it to test convergence).
     max_substeps : passed to biogeochem_balance; None keeps its default (the launch gate's
@@ -669,7 +672,8 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         data_in.M_rock_in, data_in.t_app, data_in.mineral, data_in.rock_f_in, d_in, psd_perc_in, data_in.SSA_in, data_in.diss_f, dt, conv_Al, conv_mol, keyword_add,
         pH_method=pH_method, reapply=reapply, ic_al_cap=ic_al_cap, ic_al_hold=ic_al_hold,
         sec_phases=sec_phases, fe_mode=fe_mode, carb_scheme=carb_scheme, plant_f=plant_f,
-        sec_A_seed=sec_A_seed, **({} if max_substeps is None else dict(max_substeps=int(max_substeps))))
+        sec_A_seed=sec_A_seed, sec_rate_mult=sec_rate_mult, sec_si_threshold=sec_si_threshold,
+        **({} if max_substeps is None else dict(max_substeps=int(max_substeps))))
 
     # Interpolate zeros during frozen periods
     #

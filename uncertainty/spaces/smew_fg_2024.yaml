@@ -75,6 +75,18 @@ factors:
   tsoil_off:        {category: C, scope: G, dist: uniform, lo: -1.0, hi: 2.0, unit: degC,
                      source: "PLACEHOLDER (ClimateRanges): no soil temperature probes on site"}
 
+  # ---- secondary minerals: always on (decision 40); Model module v1.0 §5.5 Table 4 ------------
+  sec_rate_carbonate: {category: C, scope: G, dist: loguniform, lo: 1.0e-2, hi: 100.0,
+                     applies_to: [calcite, magnesite, nesquehonite, dolomite],
+                     source: "Model module v1.0 Table 4: secondary carbonate precipitation rate constant +-1-2 orders, log-uniform (Renforth 2019; Beerling et al. 2020); +-2 orders used"}
+  sec_si_threshold_carbonate: {category: C, scope: G, dist: uniform, lo: 0.0, hi: 1.0,
+                     applies_to: [calcite, magnesite, nesquehonite, dolomite],
+                     source: "Model module v1.0 Table 4: supersaturation threshold SI 0-1, uniform"}
+  sec_rate_clay:    {category: C, scope: G, dist: loguniform, lo: 1.0e-2, hi: 100.0,
+                     applies_to: [kaolinite, "SiO2(a)"],
+                     source: "Model module v1.0 Table 4: secondary clay/silicate precipitation rate constant +-1-2 orders, log-uniform (Hermanska et al. 2022; Steefel & Lasaga 1994); +-2 orders used",
+                     note: "Al(OH)3(a) and Fe(OH)3(a) are equilibrium phases in SMEW: no rate to vary"}
+
 # ---- fixed (F): one documented value ---------------------------------------------------
 fixed:
   Zr: {value: 0.30, unit: m, source: "decision 7/19: 30 cm accounting plane"}
@@ -95,12 +107,27 @@ fixed:
   ADD: {value: 1.0, source: "non-influential under the CO2 closure (decision 26)"}
   SOC_perc: {source: "soil draw: OM / 10 / 2.25 (FG OM/OC ratio)"}
 
-# ---- structural variants: run the SA once per variant ----------------------------------
+# ---- every run: secondary minerals always on (decision 40) ------------------------------
+# Precipitation is conditional on supersaturation, so switching it off would forbid a loss the
+# protocol counts. Phase set for a Mg-Fe-Al-Si slag glass + forsterite in an aerated topsoil.
+baseline_run:
+  sec_phases: [kaolinite, "Al(OH)3(a)", "SiO2(a)", "Fe(OH)3(a)", goethite, calcite, magnesite,
+               nesquehonite, dolomite]
+  carb_scheme: sec          # carbonates on the secondary machinery (replaces the legacy carb_W)
+  fe_mode: oxic             # released Fe is Fe(III) at once (aerated topsoil)
+
+# ---- structural variants (Model module G-ZS57-0: one drawn per MC iteration) -------------
+# Removed 2026-11-12 (decision 40): secondary on/off (always on now) and glass-as-silica
+# (contradicted by the measured glass composition, EW G-D1HB-0; glass-kinetics uncertainty
+# is carried by diss_f_glass, 1e-3 - 10).
 variants:
-  V0_baseline: {description: "ni_slag_glass, background replacement on, no secondary phases"}
-  V1_secondary: {description: "secondary phases on: kaolinite, Al(OH)3(a), calcite, nesquehonite",
-                 run: {sec_phases: [kaolinite, "Al(OH)3(a)", calcite, nesquehonite], carb_scheme: sec}}
-  V2_no_background: {description: "background solute replacement off (changes the counterfactual)",
+  V0_baseline: {description: "background solute replacement on (BAU control resupplied: rain, litterfall, fertiliser/lime, native weathering)"}
+  V1_no_background: {description: "background solute replacement off: the no-rock soil depletes",
                      run: {keyword_add: 0}}
-  V3_silica_glass: {description: "glass as amorphous silica (no cations from the glass)",
-                    fixed: {mineral: ["sio2(a,gl)", forsterite]}}
+
+# ---- issuance (decision 42, 2026-11-12; EW v1.3 §10.1.4.5 G-D1HB-0) ------------------------
+# Credits come from the most conservative variant's distribution, not the pooled one.
+# Paired check v2: V1_no_background / V0 median 0.81 (0.55-1.01), lower in 95 % of points.
+issuance:
+  mode: most_conservative
+  variant: V1_no_background

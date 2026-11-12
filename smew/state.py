@@ -196,6 +196,11 @@ class SoilParams:
     carb_scheme: str = "legacy"
     sec_C: np.ndarray = None     # (n_sec,) carbonate ions per formula unit
     sec_M0: np.ndarray = None    # (n_sec,) initial inventory [mol-conv per m2]
+    # Isometric Model module v1.0 Table 4 hooks (defaults change nothing):
+    # rate-constant multiplier per kinetic phase (+-1-2 orders, log-uniform) and the
+    # supersaturation threshold SI below which a carbonate does not precipitate (0-1).
+    sec_k_mult: np.ndarray = None   # (n_sec,) [-], 1 = the table's rate
+    sec_si_thr: np.ndarray = None   # (n_sec,) [log10 Omega], 0 = precipitate at saturation
 
 
 @dataclass(slots=True)

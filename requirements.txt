@@ -5,3 +5,5 @@ dill
 matplotlib
 numba
 openpyxl
+pyyaml
+SALib

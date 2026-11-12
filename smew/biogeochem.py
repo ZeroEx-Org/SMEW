@@ -468,7 +468,8 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
                     mg_phase="magnesite", pH_method="solution", reapply=None,
                     ic_al_cap=None, ic_al_hold="totals",
                     sec_phases=(), sec_A_seed=None, fe_mode="tracer",
-                    carb_scheme="legacy", sec_M0=None, plant_f=None):
+                    carb_scheme="legacy", sec_M0=None, plant_f=None,
+                    sec_rate_mult=None, sec_si_threshold=None):
     """Every constant the run needs, looked up once.
 
     Previously these were ~30 locals resolved inline in the middle of
@@ -492,6 +493,15 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
         if name not in sec_phases:
             raise ValueError(f"sec_A_seed names {name!r}, which is not in "
                              f"sec_phases {sec_phases}")
+    sec_rate_mult = dict(sec_rate_mult or {})
+    sec_si_threshold = dict(sec_si_threshold or {})
+    for nm, dct in (("sec_rate_mult", sec_rate_mult), ("sec_si_threshold", sec_si_threshold)):
+        for name in dct:
+            if name not in sec_phases:
+                raise ValueError(f"{nm} names {name!r}, which is not in sec_phases {sec_phases}")
+    for name in sec_si_threshold:
+        if name not in smew.CARB_PHASES:
+            raise ValueError(f"sec_si_threshold is for carbonates (Table 4); {name!r} is not one")
     # S3: what released Fe is
     if fe_mode not in ("tracer", "oxic", "reduced"):
         raise ValueError(f"fe_mode must be 'tracer', 'oxic' or 'reduced', got {fe_mode!r}")
@@ -521,8 +531,14 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
     A_seed = np.zeros(len(sec_phases))
     sec_C = np.zeros(len(sec_phases))
     M0 = np.zeros(len(sec_phases))
+    k_mult = np.ones(len(sec_phases))
+    si_thr = np.zeros(len(sec_phases))
     for j, name in enumerate(sec_phases):
         ph = smew.sec_phase(name)
+        k_mult[j] = float(sec_rate_mult.get(name, 1.0))
+        si_thr[j] = float(sec_si_threshold.get(name, 0.0))
+        if not (k_mult[j] > 0 and si_thr[j] >= 0):
+            raise ValueError(f"{name}: sec_rate_mult must be > 0 and sec_si_threshold >= 0")
         sec_st[j] = ph["st"]
         A_seed[j] = float(sec_A_seed.get(name, ph["A_seed"]))
         sec_C[j] = ph.get("CO3", 0)
@@ -626,6 +642,7 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
         sec_phases=sec_phases, n_sec=len(sec_phases), sec_st=sec_st,
         sec_A_seed=A_seed, dt_run=float(dt), fe_mode=str(fe_mode),
         carb_scheme=str(carb_scheme), sec_C=sec_C, sec_M0=M0,
+        sec_k_mult=k_mult, sec_si_thr=si_thr,
     )
 
 
@@ -1444,12 +1461,20 @@ def _secondary(p, T_K, s, L, T, gam, H, Ca, Mg, K, Na, Al, Al_free_frac, Si, M_s
         else:
             A = max(p.sec_A_seed[j] * p.Zr, ph["SSA"] * ph["MM"] * M_sec[j] / cm)
             k_ppt = smew.sec_k_ppt(name, T_K)
-            if Omega[j] > 1 and k_ppt is not None:
+            # Table 4 hooks: rate multiplier (both directions: one rate constant),
+            # and for carbonates no precipitation until SI exceeds the threshold,
+            # then driven by the excess over it (Omega_c = 10^thr). Defaults: x1, 0.
+            km = p.sec_k_mult[j] if p.sec_k_mult is not None else 1.0
+            thr = p.sec_si_thr[j] if p.sec_si_thr is not None else 0.0
+            Om = Omega[j] / 10 ** thr if (thr > 0 and Omega[j] > 1) else Omega[j]
+            if thr > 0 and 1 < Omega[j] <= 10 ** thr:
+                R = 0.0                  # supersaturated, but below the threshold
+            elif Omega[j] > 1 and k_ppt is not None:
                 # growth by its own law (kaolinite: Yang & Steefel 2008 eq. 9)
-                R = -s * k_ppt * 86400 * cm * A * np.log(Omega[j])
+                R = -s * km * k_ppt * 86400 * cm * A * np.log(Om)
             else:
                 k = smew.sec_k(name, T_K, a_H, pCO2) * 86400 * cm  # [mol-conv/m2/d]
-                R = s * k * A * (1 - Omega[j])
+                R = s * km * k * A * (1 - Om)
             if R < 0 and ph.get("grows", True) is False:
                 R = 0.0                  # supersaturated, but it does not grow
             elif R < -cap_pre:
@@ -2601,7 +2626,7 @@ def step(state, params, now, prev, dt, post_application=True, rock_now=None,
 # The run
 # ---------------------------------------------------------------------------
 
-def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None, plant_f=None):
+def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None, plant_f=None, sec_rate_mult=None, sec_si_threshold=None):
     '''Run the soil biogeochemistry over the whole forcing series.
 
     !!! Fe not modeled !!! -> set to zero to make the model run!!
@@ -2667,7 +2692,8 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
                         ic_al_cap=ic_al_cap, ic_al_hold=ic_al_hold,
                         sec_phases=sec_phases, sec_A_seed=sec_A_seed,
                         fe_mode=fe_mode, carb_scheme=carb_scheme, sec_M0=sec_M0,
-                        plant_f=plant_f)
+                        plant_f=plant_f, sec_rate_mult=sec_rate_mult,
+                        sec_si_threshold=sec_si_threshold)
 
     # --- forcing derived from the inputs -------------------------------------
     T_K = temp_soil + 273.15
