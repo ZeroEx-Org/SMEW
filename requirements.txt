@@ -7,3 +7,4 @@ numba
 openpyxl
 pyyaml
 SALib
+scikit-learn
