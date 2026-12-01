@@ -40,8 +40,20 @@ class ParameterSpace:
 
     @classmethod
     def load(cls, path):
+        """A space file may `extends: <file>` (same directory): its factors, fixed values
+        and project block are added to (or override entries of) the base's; every other
+        top-level key replaces the base's."""
+        path = pathlib.Path(path)
         with open(path) as fh:
-            return cls(yaml.safe_load(fh))
+            spec = yaml.safe_load(fh)
+        base_name = spec.pop("extends", None)
+        if base_name is not None:
+            base = cls.load(path.parent / base_name).spec
+            for key in ("factors", "fixed", "project"):
+                if key in spec:
+                    spec[key] = dict(base.get(key) or {}, **spec[key])
+            spec = dict(base, **spec)
+        return cls(spec)
 
     def bounds(self, name):
         f = self.factors[name]
@@ -101,6 +113,24 @@ def _pc1_order(d):
     if np.corrcoef(score, d["pH"])[0, 1] < 0:
         score = -score
     return d["iteration"].to_numpy()[np.argsort(score, kind="stable")]
+
+
+def som_kwargs(space, v):
+    """run_SMEW kwargs for the space's SOM module (spec block `som`; vault note "Soil organic
+    matter and respiration" §6). No block, or model "legacy": {} (the k_dec fit to the farm
+    CO2, decision 34). model "rothc": som_model + the rothc settings of the block, with the
+    factor co2_Cm (if in the space) as the SWLR media complexity factor."""
+    som = space.spec.get("som") or {}
+    model = som.get("model", "legacy")
+    if model == "legacy":
+        return {}
+    if model != "rothc":
+        raise ValueError(f"som.model must be 'legacy' or 'rothc', got {model!r}")
+    rc = dict(som.get("rothc") or {})
+    if "co2_Cm" in v:
+        rc["Cm"] = float(v["co2_Cm"])
+        rc.setdefault("diffusivity", "SWLR")
+    return dict(som_model="rothc", rothc=rc)
 
 
 class SmewInputBuilder:
@@ -197,6 +227,7 @@ class SmewInputBuilder:
         if thr:
             run["sec_si_threshold"] = thr
         kw.update(run)
+        kw.update(som_kwargs(sp, v))
         meta = dict(unit=unit, variant=variant, control=control, pCO2_ppm=float(ppm), charge_ok=st["charge_ok"],
                     cation_over_alk=st["cation_over_alk"], pH_solution=inp["pH_in"])
         return inp, kw, meta

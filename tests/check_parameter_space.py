@@ -8,6 +8,8 @@
       the second mineral only
   (e) Ks_mult = 1 is bit-identical; Ks_mult > 1 drains more
   (f) Table 4 secondary hooks: x1 / SI 0 bit-identical; rate and threshold act as expected
+  (g) `extends`: the RothC space = the base space + co2_Cm and the `som` block; the base
+      space gives no SOM kwargs (legacy), the RothC one som_model="rothc" with SWLR and Cm
 """
 import os
 import sys
@@ -19,7 +21,7 @@ sys.path.insert(0, REPO)
 sys.path.insert(0, os.path.join(REPO, "tests"))
 import smew  # noqa: E402
 from smew.biogeochem import _PH_TO_SOLUTION  # noqa: E402
-from uncertainty.parameter_space import ParameterSpace  # noqa: E402
+from uncertainty.parameter_space import ParameterSpace, som_kwargs  # noqa: E402
 
 ok = True
 
@@ -102,6 +104,18 @@ try:
     check("(f) threshold on a phase not in the set refused", False)
 except ValueError:
     check("(f) threshold on a phase not in the set refused", True)
+
+# (g) RothC space via `extends`
+spr = ParameterSpace.load(os.path.join(REPO, "uncertainty", "spaces", "smew_fg_2024_rothc.yaml"))
+spb = ParameterSpace.load(os.path.join(REPO, "uncertainty", "spaces", "smew_fg_2024.yaml"))
+check("(g) extends: base factors kept, co2_Cm added last",
+      spr.names[:-1] == spb.names and spr.names[-1] == "co2_Cm" and spr.fixed == spb.fixed
+      and spr.spec["units"] == spb.spec["units"] and spr.name == "smew_fg_2024_rothc")
+check("(g) base space: no SOM kwargs (legacy)", som_kwargs(spb, spb.values(spb.midpoint())) == {})
+kr = som_kwargs(spr, spr.values(dict(spr.midpoint(), co2_Cm=0.0)))
+check("(g) RothC space: som_model, SWLR, Cm = lower bound, profile",
+      kr["som_model"] == "rothc" and kr["rothc"]["diffusivity"] == "SWLR"
+      and np.isclose(kr["rothc"]["Cm"], 0.3) and kr["rothc"]["co2_profile"]["root_beta"] == 0.961)
 
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)
