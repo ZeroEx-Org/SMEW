@@ -715,7 +715,10 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         co2_w0 = k_H * CO2_air0
         alk0 = k1 * co2_w0 / H0 + 2 * k1 * k2 * co2_w0 / H0 ** 2 - H0 + k_w / H0
         an_bg = float(K_CEC.get("an_bg_ueq_l", 0.0)) * conv_mol / 1e6
-        K_CEC = smew.K_CEC_charge_balance(f_CEC_in, pH_ic, max(alk0, 0.0) + an_bg,
+        # x(1 + 1e-6): with an_bg = 0 the cations equal Alk exactly, and biogeochem's own
+        # t0 recomputation (other operation order) then gives An = -1e-16 in ~half the runs
+        # ("Not enough cations"). 1 ppm of the charge is chemically nil.
+        K_CEC = smew.K_CEC_charge_balance(f_CEC_in, pH_ic, max(alk0, 0.0) * (1 + 1e-6) + an_bg,
                                           K_CEC.get("table_soil", data_in.soil), conv_mol)
         if rothc_info is not None:
             rothc_info["ic"] = dict(CO2_air0_ppm=CO2_air0 / conv_mol * 22.41e6,
