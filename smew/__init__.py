@@ -75,6 +75,18 @@ from smew.organic_carbon import (
     respiration
 )
 
+from smew.rothc import (
+    rothc,
+    gas_diffusivity,
+    z_eff,
+    efold_from_layers,
+    efold_roots,
+    brook_pco2,
+    pco2_vs_brook,
+    D_MODELS,
+    C_INPUT_SOY_MAIZE
+)
+
 from smew.vegetation import (
     veg,
     veg_calendar,

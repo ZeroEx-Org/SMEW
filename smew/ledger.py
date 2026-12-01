@@ -191,7 +191,9 @@ def build(data, water=None, oc=None):
             (it is not an argument to biogeochem_balance). Enables the water
             balance; omit to skip it.
     oc    : {"SOC": SOC} -- soil organic carbon stock. Enables the organic
-            carbon balance; omit to skip it.
+            carbon balance; omit to skip it. With smew.rothc add
+            "input": info["input_g_m2_d"] (per-step plant input), and the
+            balance is checked against that series instead of a constant.
 
     Every term is in moles per square metre PER STEP (already multiplied by dt
     where the model multiplies by dt), so a term and a storage change are
@@ -783,7 +785,16 @@ def _organic_carbon(d, oc):
     flux_scale = max(float(np.max(np.abs(resp_step))),
                      float(np.max(np.abs(stock_step))), 1e-300)
     scale = max(flux_scale, stock_scale, 1e-300)
-    spread = float(np.max(add_step) - np.min(add_step))
+    if "input" in oc:
+        # smew.rothc: the input is a per-step series (it may follow a crop
+        # calendar), so it is not constant -- compare against it instead. The
+        # residual takes the place of the spread, so the same gate applies.
+        inp = np.asarray(oc["input"], dtype=float)[k - 1] * dt
+        add_step = add_step - inp
+        spread = float(np.max(np.abs(add_step)))
+        add_step = add_step + inp           # report the implied input itself
+    else:
+        spread = float(np.max(add_step) - np.min(add_step))
     return {
         "add_implied_g_m2_d": float(np.mean(add_step)) / dt,
         "add_implied_spread_g_m2_d": spread / dt,
