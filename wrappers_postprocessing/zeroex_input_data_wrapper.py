@@ -439,7 +439,9 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         It replaces the Plant-sheet T_v, k_v, t0_v, v_in and t_harvest rows, and
         its per-step k_v goes to the moisture, respiration and chemistry. RAI
         and root_d still come from the sheet. None (default) keeps smew.veg.
-    K_CEC : [K_Ca_Mg, K_Ca_K, K_Ca_Na, K_Ca_Al, K_Ca_H] in model units, e.g. from
+    K_CEC : {"method": "charge_balance", "table_soil": class, "an_bg_ueq_l": x} (som_model
+        "rothc", no porewater): Ca-H from the t0 charge balance (smew.K_CEC_charge_balance).
+        Or [K_Ca_Mg, K_Ca_K, K_Ca_Na, K_Ca_Al, K_Ca_H] in model units, e.g. from
         smew.calibrate_K_CEC on a measured soil solution; it replaces the
         texture-class table (smew.K_GT_CEC) for the starting solution and the run.
         Pass the f_CEC that calibrate_K_CEC returned (it may add f_Na). None
@@ -696,6 +698,28 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     # (input_data keys, e.g. set by wrapper v2 scenarios). Absent or 0 -> single application.
     M_rock_re = float(getattr(data_in, 'M_rock_re', 0) or 0)
     reapply = (float(data_in.t_app_re), M_rock_re) if M_rock_re > 0 else None
+
+    # K_CEC={"method": "charge_balance", "table_soil": ..., "an_bg_ueq_l": ...}: no porewater.
+    # The t0 solution carries the alkalinity of the solution pH at the SOM module's day-0
+    # soil CO2 (the same closure biogeochem starts from) plus background strong anions;
+    # only Ca-H is set from that, the other selectivities are the texture table's.
+    if isinstance(K_CEC, dict):
+        if K_CEC.get("method") != "charge_balance" or som_model != "rothc":
+            raise ValueError("K_CEC dict needs method 'charge_balance' and som_model='rothc'")
+        Z0 = co2_closure.get('Z_CO2', data_in.Zr / 2 if data_in.Zr <= 0.3 else 0.15)
+        D0 = (co2_closure['D_co2'] if 'D_co2' in co2_closure
+              else smew.gas_diffusivity(s, n, "MQ1961"))[0]
+        CO2_air0 = (r_het[0] + r_aut[0]) * Z0 / (1000 * D0) + smew.CO2_atm(conv_mol)
+        k1, k2, k_w, k_H = smew.K_C(temp_soil[0] + 273.15, conv_mol)
+        H0 = 10 ** (-pH_ic) * conv_mol
+        co2_w0 = k_H * CO2_air0
+        alk0 = k1 * co2_w0 / H0 + 2 * k1 * k2 * co2_w0 / H0 ** 2 - H0 + k_w / H0
+        an_bg = float(K_CEC.get("an_bg_ueq_l", 0.0)) * conv_mol / 1e6
+        K_CEC = smew.K_CEC_charge_balance(f_CEC_in, pH_ic, max(alk0, 0.0) + an_bg,
+                                          K_CEC.get("table_soil", data_in.soil), conv_mol)
+        if rothc_info is not None:
+            rothc_info["ic"] = dict(CO2_air0_ppm=CO2_air0 / conv_mol * 22.41e6,
+                                    alk0=alk0, an_bg=an_bg, K_CEC=list(K_CEC))
 
     # T_K: the starting solution is built with the Al ladder the model steps with,
     # at the temperature it starts at (see the note at the top of smew/ic.py)

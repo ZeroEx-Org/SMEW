@@ -6,6 +6,11 @@
 extends: smew_fg_2024.yaml
 name: smew_fg_2024_rothc
 
+# initial state from the solid phase only (SOC, texture/clay, pH, exchanger, bulk density):
+# exchange constants from SMEW's texture table, t0 CO2 from RothC's day-0 closure. No
+# porewater (often missing, and its pH is suspect from degassing). Vault §6, 2026-12-01.
+initial_state: solid
+
 som:
   model: rothc
   rothc:
@@ -19,6 +24,7 @@ som:
       below_frac: 0.2          # ASSUMPTION: production below 30 cm = 20 % of 0-30 cm (0-30 % tested, §8.2)
 
 factors:
+  porewater_draw: null       # dropped: no porewater in the initial state
   co2_Cm:           {category: S, scope: G, dist: uniform, lo: 0.3, hi: 2.1,
                      source: "Moldrup et al. (2013) VZJ 12(3) SWLR media complexity factor: 2.1 = best fit of 290 intact cores, 1 = repacked soil, 0.3 = realistic upper limit (preferential paths)",
                      note: "field-scale gas diffusivity is not settled (cores vs field profiles, vault §8.2); FG soil CO2 brackets Brook (1983) at Cm 0.3-1 and is ~3x above it at 2.1"}

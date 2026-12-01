@@ -22,6 +22,8 @@
   (j) coupled: biogeochem_balance honours D_co2 and Z_CO2: CO2_air follows the closure
       (r_het + r_aut) Z_CO2 / (1000 D) with the PASSED D and Z (median within 2 %); None is
       identical to not passing them
+  (k) K_CEC_charge_balance: the solution f_CEC_to_conc builds with it carries exactly the
+      requested cation charge; the other selectivities are the table's
 """
 import os
 import sys
@@ -210,6 +212,15 @@ try:
     check("(j) Z_CO2 > Zr refused", False)
 except ValueError:
     check("(j) Z_CO2 > Zr refused", True)
+
+# (k) charge-balance exchange constants (no porewater) ----------------------------------
+fk = np.array([0.55, 0.15, 0.05, 0.005, 0.0, 0.245])
+for target in (54.0, 1316.9):
+    Kk = smew.K_CEC_charge_balance(fk, 6.89, target, "sandy loam", conv_mol)
+    ck, _ = smew.f_CEC_to_conc(fk, 6.89, "sandy loam", conv_mol, 1e3, T_K=297.0, K_CEC=Kk)
+    got_eq = 2 * ck[0] + 2 * ck[1] + ck[2] + ck[3]
+    check(f"(k) charge balance carries {target} ueq/l", abs(got_eq / target - 1) < 1e-10
+          and np.allclose(Kk[:4], smew.K_GT_CEC("sandy loam", conv_mol)[:4]), f"{got_eq:.4f}")
 
 # sanity printout: magnitudes for a Cerrado-like topsoil (not a gate)
 MM_C = smew.MM(conv_mol)[5]

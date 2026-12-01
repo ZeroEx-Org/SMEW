@@ -188,6 +188,33 @@ def f_CEC_and_conc_to_K(f_CEC_in, conc_in, pH_in, soil, conv_mol,conv_Al, T_K=No
 #------------------------------------------------------------------------------
  # Site calibration from a measured soil solution, with the table as fallback
 
+def K_CEC_charge_balance(f_CEC_in, pH_in, cation_eq, table_soil, conv_mol):
+    """Exchange constants for a soil with no measured porewater: the table selectivities
+    (Ca-Mg, Ca-K, Ca-Na, Ca-Al from K_GT_CEC(table_soil)) and a Ca-H constant set so that
+    the solution the exchanger implies at pH_in carries cation_eq of base-cation charge.
+
+    With f_CEC_to_conc's Gaines-Thomas relations, 2Ca + 2Mg + K + Na = a y^2 + b y with
+    y = sqrt(Ca), a = 2(1 + K_Ca_Mg f_Mg/f_Ca), b = (sqrt(K_Ca_K) f_K + sqrt(K_Ca_Na) f_Na)
+    / sqrt(f_Ca); so Ca follows in closed form and K_Ca_H = (f_Ca/Ca)(H/f_H)^2.
+
+    cation_eq [mol_c-conv/l]: the t0 alkalinity (pH and soil CO2) plus any background
+    strong anions. The table K_Ca_H (acid Dutch soils, pH 3-5) can be orders of magnitude
+    off near-neutral limed soils; this is why it, and only it, is set here. Same role as
+    calibrate_K_CEC's Ca-H, from charge balance instead of a measured solution.
+    f_CEC_in [Ca, Mg, K, Na, Al, H]; pH_in the soil-solution pH. Returns K_CEC (list).
+    """
+    f_Ca, f_Mg, f_K, f_Na, f_Al, f_H = np.asarray(f_CEC_in, dtype=float)
+    if f_Ca <= 0 or f_H <= 0 or not cation_eq > 0:
+        raise ValueError("K_CEC_charge_balance needs f_Ca, f_H > 0 and cation_eq > 0")
+    K_Ca_Mg, K_Ca_K, K_Ca_Na, K_Ca_Al, _ = smew.K_GT_CEC(table_soil, conv_mol)
+    a = 2 * (1 + K_Ca_Mg * f_Mg / f_Ca)
+    b = (np.sqrt(K_Ca_K) * f_K + np.sqrt(K_Ca_Na) * f_Na) / np.sqrt(f_Ca)
+    y = (-b + np.sqrt(b * b + 4 * a * cation_eq)) / (2 * a)
+    H = 10 ** (-pH_in) * conv_mol
+    K_Ca_H = (f_Ca / y ** 2) * (H / f_H) ** 2
+    return [K_Ca_Mg, K_Ca_K, K_Ca_Na, K_Ca_Al, K_Ca_H]
+
+
 def calibrate_K_CEC(f_CEC_in, conc_in, pH_in, table_soil, conv_mol, conv_Al, T_K=None):
     """Exchange constants from paired exchanger fractions and porewater, per cation.
 

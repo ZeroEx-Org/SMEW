@@ -130,6 +130,10 @@ class SmewModel(RTMModel):
                 weathered_pct=float(100 * (1 - M[-1] / M[i0[0]])) if len(i0) else 0.0,
                 pH0=float(out[False]["pH"][0]), pH_end=float(out[False]["pH"][-1]),
                 pCO2_ppm=meta["pCO2_ppm"], charge_ok=bool(meta["charge_ok"]))
+            b = out[False].get("pco2_brook")   # som_model="rothc": predicted soil CO2
+            if b is not None:
+                res.diagnostics.update(soil_co2_gs_ppm=b["smew_gs_mean_ppm"],
+                                       brook_ppm=b["brook_ppm"], aet_mm_yr=b["AET_mm_yr"])
             # calibration targets at the field dates
             td = self.target_dates.get(unit)
             if td:
@@ -178,8 +182,11 @@ def build_smew_model(space_path, sheet, sheet_col, n_iter=1000, seed=42, chirps_
     iu = InputUncertainty(load_results_soil(), farms=farm, deployment=dep, ph_method=sp.ph_method,
                           seed=seed)
     draws = HierarchicalBootstrap(iu, n_iter=n_iter, seed=seed).draw()
-    pwt = load_results_porewater()
-    pw = ControlPorewater(pwt, farm, dep).draw(np.random.default_rng([seed, 99]), n_iter)
+    # porewater: initial state (default) and calibration targets; a solid-phase space
+    # (initial_state: solid) needs it only for the targets
+    solid = sp.spec.get("initial_state", "porewater") == "solid"
+    pwt = load_results_porewater() if (with_targets or not solid) else None
+    pw = None if solid else ControlPorewater(pwt, farm, dep).draw(np.random.default_rng([seed, 99]), n_iter)
     obs, dev = load_awn()
     ext = None
     if chirps_cache is not None and _pl.Path(chirps_cache).exists():

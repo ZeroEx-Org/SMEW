@@ -49,6 +49,7 @@ from smew.ic import (
     total_to_f_CEC_and_conc,
     f_CEC_and_conc_to_K,
     calibrate_K_CEC,
+    K_CEC_charge_balance,
     Amann,
     Kelland
 )

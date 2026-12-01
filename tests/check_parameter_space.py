@@ -8,8 +8,11 @@
       the second mineral only
   (e) Ks_mult = 1 is bit-identical; Ks_mult > 1 drains more
   (f) Table 4 secondary hooks: x1 / SI 0 bit-identical; rate and threshold act as expected
-  (g) `extends`: the RothC space = the base space + co2_Cm and the `som` block; the base
-      space gives no SOM kwargs (legacy), the RothC one som_model="rothc" with SWLR and Cm
+  (g) `extends`: the RothC space = the base space - porewater_draw + co2_Cm, the `som`
+      block and initial_state "solid"; the base space gives no SOM kwargs (legacy), the
+      RothC one som_model="rothc" with SWLR and Cm; the solid initial state uses no
+      porewater (K_CEC: charge balance at RothC's t0 CO2, no CO2 target) and matches the porewater one's
+      pH and CEC (fractions closed to 1)
 """
 import os
 import sys
@@ -108,14 +111,38 @@ except ValueError:
 # (g) RothC space via `extends`
 spr = ParameterSpace.load(os.path.join(REPO, "uncertainty", "spaces", "smew_fg_2024_rothc.yaml"))
 spb = ParameterSpace.load(os.path.join(REPO, "uncertainty", "spaces", "smew_fg_2024.yaml"))
-check("(g) extends: base factors kept, co2_Cm added last",
-      spr.names[:-1] == spb.names and spr.names[-1] == "co2_Cm" and spr.fixed == spb.fixed
-      and spr.spec["units"] == spb.spec["units"] and spr.name == "smew_fg_2024_rothc")
+check("(g) extends: base factors kept, porewater_draw dropped, co2_Cm added last",
+      spr.names[:-1] == [n for n in spb.names if n != "porewater_draw"] and spr.names[-1] == "co2_Cm"
+      and spr.fixed == spb.fixed and spr.spec["units"] == spb.spec["units"]
+      and spr.name == "smew_fg_2024_rothc" and spr.spec["initial_state"] == "solid")
 check("(g) base space: no SOM kwargs (legacy)", som_kwargs(spb, spb.values(spb.midpoint())) == {})
 kr = som_kwargs(spr, spr.values(dict(spr.midpoint(), co2_Cm=0.0)))
 check("(g) RothC space: som_model, SWLR, Cm = lower bound, profile",
       kr["som_model"] == "rothc" and kr["rothc"]["diffusivity"] == "SWLR"
       and np.isclose(kr["rothc"]["Cm"], 0.3) and kr["rothc"]["co2_profile"]["root_beta"] == 0.961)
+
+from uncertainty.initial_state import smew_initial_state, smew_initial_state_solid  # noqa: E402
+soil_row = dict(pH=5.1, pH_solution=5.1, Ca=3.0, Mg=1.0, K=0.3, H_Al=2.5, Al=0.1)
+pw_row = dict(Ca=300.0, Mg=120.0, K=60.0, Na=80.0, Al_w=50.0, Alk=400.0)
+s_sol = smew_initial_state_solid(soil_row, "CaCl2", 1.35, cec_fraction=0.5, ph_offset=0.2)
+s_pw = smew_initial_state(soil_row, pw_row, "CaCl2", 298.15, 1.35, cec_fraction=0.5, ph_offset=0.2)
+same = all(np.isclose(s_sol["input_data"][k], s_pw["input_data"][k])
+           for k in ("pH_in", "CEC_tot"))          # fractions differ: porewater adds f_Na
+same &= np.isclose(sum(s_sol["input_data"][k] for k in ("f_Ca_in", "f_Mg_in", "f_K_in", "f_Na_in",
+                                                         "f_Al_in", "f_H_in")), 1.0)
+check("(g) solid initial state: no porewater, same pH/CEC as the porewater one",
+      s_sol["K_CEC"]["method"] == "charge_balance" and s_sol["co2_air"] is None and same
+      and s_sol["input_data"]["pH_method"] == "solution")
+try:
+    sp_bad = ParameterSpace(dict(spb.spec, initial_state="solid"))
+    from uncertainty.parameter_space import SmewInputBuilder  # noqa: E402
+    import pandas as pd  # noqa: E402
+    SmewInputBuilder(sp_bad, pd.DataFrame(dict(unit=["U"], iteration=[0], pH=[5.0], Ca=[1.0], Mg=[1.0],
+                                                K=[0.1], H_Al=[1.0], Al=[0.0], CEC7=[3.0])),
+                     None, None, {})
+    check("(g) solid initial state refused without a SOM module", False)
+except ValueError:
+    check("(g) solid initial state refused without a SOM module", True)
 
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)

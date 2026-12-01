@@ -13,6 +13,12 @@ Per iteration and Unit (vault note decisions 32-33):
      own pH at that CO2. (Interim: an organic-matter module will set soil pCO2 later.)
      Passing co2_air=None instead derives a per-Unit CO2 from the Unit's own pH.
 So pH, exchanger and solution are consistent in every iteration.
+
+smew_initial_state_solid: the same from the solid phase alone (no porewater), for
+som_model="rothc", where soil CO2 is predicted from SOC, clay, climate and crop: the
+exchange constants come from SMEW's texture table and the t0 solution from the
+exchanger, the pH and RothC's day-0 CO2 (vault note "Soil organic matter and
+respiration" §6, 2026-12-01).
 """
 from __future__ import annotations
 
@@ -46,6 +52,52 @@ def farm_co2(draws, pw_draws, T_K, control_unit=None, conv_mol=1e6):
     return out
 
 
+def _solution_ph(soil, ph_method, ph_offset):
+    """(solution pH, pH passed to SMEW, its pH_method). ph_offset None = SMEW's own offset."""
+    if ph_offset is None:
+        return soil["pH_solution"], soil["pH"], ph_method
+    pH_sol = soil["pH"] - ph_offset
+    return pH_sol, pH_sol, "solution"
+
+
+def _exchanger(soil, cec_fraction):
+    """Exchanger fractions [Ca, Mg, K, Na, Al, H] and the CEC [cmolc/dm3] on the basis set by
+    cec_fraction (1 = pH 7: H = H+Al - Al; 0 = effective: H ~ 0). Na is 0 (not in the draws)."""
+    sb = soil["Ca"] + soil["Mg"] + soil["K"]
+    h = cec_fraction * max(soil["H_Al"] - soil["Al"], 0.0) + (1 - cec_fraction) * H_MIN_FRACTION * sb
+    h = max(h, H_MIN_FRACTION * sb)
+    cec = sb + soil["Al"] + h
+    return np.array([soil["Ca"], soil["Mg"], soil["K"], 0.0, soil["Al"], h]) / cec, cec
+
+
+F_NA_TRACE = 5e-3   # ASSUMPTION: exchangeable Na share when unmeasured (Cerrado Oxisols:
+                    # Na typically < 0.05 cmolc/dm3 on CEC 5-8); f_Na = 0 is degenerate in
+                    # biogeochem's log-variable solver (smew.calibrate_K_CEC docstring)
+
+
+def smew_initial_state_solid(soil, ph_method, rho_bulk, cec_fraction=1.0, ph_offset=None,
+                             table_soil="sandy loam", an_bg_ueq_l=0.0, f_na=F_NA_TRACE):
+    """run_SMEW inputs for one iteration from the solid phase only (no porewater).
+
+    The exchanger and pH as in smew_initial_state, plus a trace f_Na (taken from f_Ca).
+    K_CEC is the charge-balance request run_SMEW resolves once RothC has run: the texture
+    table's selectivities (de Vries & Posch 2003; sand / loam / clay groups only, so the
+    space's K_table_group picks the group) and Ca-H from the t0 alkalinity at RothC's
+    day-0 CO2 plus an_bg_ueq_l of background strong anions (default 0: unmeasured). No CO2
+    target (run_SMEW must use som_model="rothc", whose day-0 closure
+    sets the t0 CO2). Same return keys as smew_initial_state; the porewater diagnostics are
+    NaN, and charge_ok is True (the t0 solution is built from the exchanger, not measured).
+    """
+    pH_sol, pH_in, method = _solution_ph(soil, ph_method, ph_offset)
+    f, cec = _exchanger(soil, cec_fraction)
+    f[3], f[0] = f_na, f[0] - f_na
+    inp = dict(pH_in=float(pH_in), pH_method=method, CEC_tot=float(cec / rho_bulk),
+               f_Ca_in=f[0], f_Mg_in=f[1], f_K_in=f[2], f_Na_in=f[3], f_Al_in=f[4], f_H_in=f[5])
+    return dict(input_data=inp, K_CEC=dict(method="charge_balance", table_soil=table_soil,
+                                           an_bg_ueq_l=float(an_bg_ueq_l)), co2_air=None, pCO2_ppm=float("nan"),
+                calibrated=False, cation_over_alk=float("nan"), charge_ok=True)
+
+
 def smew_initial_state(soil, pw, ph_method, T_K, rho_bulk, cec_fraction=1.0, co2_air=None,
                        ph_offset=None, table_soil="sandy loam", conv_mol=1e6, conv_Al=1e3):
     """run_SMEW inputs for one iteration.
@@ -70,16 +122,8 @@ def smew_initial_state(soil, pw, ph_method, T_K, rho_bulk, cec_fraction=1.0, co2
     ran normally). The runner reports the flagged share per Unit; draws are never redrawn.
     """
     import smew
-    if ph_offset is None:
-        pH_sol, pH_in, method = soil["pH_solution"], soil["pH"], ph_method
-    else:
-        pH_sol = soil["pH"] - ph_offset
-        pH_in, method = pH_sol, "solution"
-    sb = soil["Ca"] + soil["Mg"] + soil["K"]
-    h = cec_fraction * max(soil["H_Al"] - soil["Al"], 0.0) + (1 - cec_fraction) * H_MIN_FRACTION * sb
-    h = max(h, H_MIN_FRACTION * sb)
-    cec = sb + soil["Al"] + h
-    f_in = np.array([soil["Ca"], soil["Mg"], soil["K"], 0.0, soil["Al"], h]) / cec
+    pH_sol, pH_in, method = _solution_ph(soil, ph_method, ph_offset)
+    f_in, cec = _exchanger(soil, cec_fraction)
     conc = np.array([pw["Ca"], pw["Mg"], pw["K"], pw["Na"], pw["Al_w"]], float)
     f, K_CEC, cal = smew.calibrate_K_CEC(f_in, conc, pH_sol, table_soil,
                                          conv_mol, conv_Al, T_K)

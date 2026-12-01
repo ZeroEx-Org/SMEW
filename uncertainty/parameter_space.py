@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from uncertainty.initial_state import smew_initial_state
+from uncertainty.initial_state import smew_initial_state, smew_initial_state_solid
 from uncertainty.porewater import co2_from_alkalinity
 
 OM_TO_OC = 2.25            # FG OM/OC ratio of means (vault §2.7.9); SOC% = OM[g/kg] / 10 / 2.25
@@ -41,8 +41,8 @@ class ParameterSpace:
     @classmethod
     def load(cls, path):
         """A space file may `extends: <file>` (same directory): its factors, fixed values
-        and project block are added to (or override entries of) the base's; every other
-        top-level key replaces the base's."""
+        and project block are added to (or override entries of) the base's, and an entry
+        set to null is dropped; every other top-level key replaces the base's."""
         path = pathlib.Path(path)
         with open(path) as fh:
             spec = yaml.safe_load(fh)
@@ -51,7 +51,8 @@ class ParameterSpace:
             base = cls.load(path.parent / base_name).spec
             for key in ("factors", "fixed", "project"):
                 if key in spec:
-                    spec[key] = dict(base.get(key) or {}, **spec[key])
+                    merged = dict(base.get(key) or {}, **spec[key])
+                    spec[key] = {k: x for k, x in merged.items() if x is not None}  # null drops
             spec = dict(base, **spec)
         return cls(spec)
 
@@ -151,8 +152,17 @@ class SmewInputBuilder:
         self.base = dict(base_input)
         self.soil = {u: g.set_index("iteration") for u, g in soil_draws.groupby("unit")}
         self.order = {u: _pc1_order(g) for u, g in soil_draws.groupby("unit")}
-        self.pw = pw_draws.reset_index(drop=True)
-        self.pw_order = np.argsort(self.pw["Alk"].to_numpy(), kind="stable")
+        # initial_state "porewater" (default): exchange constants and farm CO2 from the
+        # control porewater (decisions 32-34). "solid": solid phase only (RothC spaces).
+        self.init_mode = space.spec.get("initial_state", "porewater")
+        if self.init_mode not in ("porewater", "solid"):
+            raise ValueError(f"initial_state must be 'porewater' or 'solid', got {self.init_mode!r}")
+        if self.init_mode == "solid" and not som_kwargs(space, {}):
+            raise ValueError("initial_state 'solid' needs a SOM module that predicts soil CO2 "
+                             "(spec som.model: rothc)")
+        if self.init_mode == "porewater":
+            self.pw = pw_draws.reset_index(drop=True)
+            self.pw_order = np.argsort(self.pw["Alk"].to_numpy(), kind="stable")
         self._forcing = {}
 
     @staticmethod
@@ -183,13 +193,19 @@ class SmewInputBuilder:
         soil = self.soil[unit].loc[self._pick(self.order[unit], v["soil_draw"])].to_dict()
         ctl_u = sp.spec["control_unit"]
         ctl = self.soil[ctl_u].loc[self._pick(self.order[ctl_u], v["soil_draw"])]
-        pw = self.pw.iloc[self._pick(self.pw_order, v["porewater_draw"])]
-        # one farm CO2 (decision 34): control porewater at the control Unit's solution pH
-        co2_air, ppm = co2_from_alkalinity(pw["Alk"], ctl["pH"] - v["ph_offset"], T_K)
-        st = smew_initial_state(soil, pw, sp.ph_method, T_K, v["rho_bulk"],
-                                cec_fraction=v["cec_fraction"], co2_air=float(co2_air),
-                                ph_offset=v["ph_offset"],
-                                table_soil=fx["K_table_group"]["value"])
+        if self.init_mode == "solid":
+            st = smew_initial_state_solid(soil, sp.ph_method, v["rho_bulk"],
+                                          cec_fraction=v["cec_fraction"], ph_offset=v["ph_offset"],
+                                          table_soil=fx["K_table_group"]["value"])
+            ppm = float("nan")
+        else:
+            pw = self.pw.iloc[self._pick(self.pw_order, v["porewater_draw"])]
+            # one farm CO2 (decision 34): control porewater at the control Unit's solution pH
+            co2_air, ppm = co2_from_alkalinity(pw["Alk"], ctl["pH"] - v["ph_offset"], T_K)
+            st = smew_initial_state(soil, pw, sp.ph_method, T_K, v["rho_bulk"],
+                                    cec_fraction=v["cec_fraction"], co2_air=float(co2_air),
+                                    ph_offset=v["ph_offset"],
+                                    table_soil=fx["K_table_group"]["value"])
         fixed = dict({k: f["value"] for k, f in fx.items() if "value" in f}, **(var.get("fixed") or {}))
         mineral = list(fixed["mineral"])
         diss = [v["diss_f_glass"] if m != "forsterite" else v["diss_f_forsterite"] for m in mineral]
