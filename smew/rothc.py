@@ -20,7 +20,7 @@ Departures from RothC, all forced by SMEW's daily-to-sub-daily step:
   * b (moisture) is SMEW's Laio-point moisture factor f_s (the one smew.respiration
     uses) instead of RothC's monthly topsoil moisture deficit, which needs pan
     evaporation and a monthly bookkeeping that a sub-daily model does not have.
-    b_min sets RothC's floor (0.2 in the original); 0 keeps f_s unchanged.
+    b_min sets RothC's floor: 0.2 (the original) by default since 2026-12-01; 0 keeps f_s.
   * c (plant cover) is 0.6 while the crop is growing (v > 0) and 1.0 on bare soil,
     step by step rather than month by month.
 
@@ -233,7 +233,7 @@ def _integrate(Y0, m, w, I_yr, k, dpm_frac, f_bio, resp_frac, dt):
 
 def rothc(SOC_in, clay, temp_soil, s, v, k_v, Zr, soil, dt, conv_mol, *,
           ratio_aut_het=1.0, C_input=None, input_profile=None, dpm_rpm=1.44,
-          temp_fn="rothc", Q10=2.0, b_min=0.0, cover=True, IOM=None,
+          temp_fn="rothc", Q10=2.0, b_min=0.2, cover=True, IOM=None,
           pools_in=None, n_in=None, diffusivity="MQ1961", Cm=2.1,
           co2_profile=None):
     """RothC carbon turnover and the soil respiration it produces.
@@ -252,7 +252,8 @@ def rothc(SOC_in, clay, temp_soil, s, v, k_v, Zr, soil, dt, conv_mol, *,
                    None = uniform; "crop_calendar" is reserved (raises NotImplementedError).
     dpm_rpm      : DPM:RPM ratio of the input (1.44 crops, 0.67 grassland, 0.25 woodland)
     temp_fn      : "rothc" (a(T), default) or "q10" (Q10 at T_ref = 9.29 degC, 0 if frozen)
-    b_min        : floor of the moisture factor (RothC uses 0.2; 0 keeps smew's f_s)
+    b_min        : floor of the moisture factor; default 0.2 (RothC original; NEON LAJA test,
+                   vault §8.2 pt 12: with 0, smew's f_s switches RothC off in dry spells). 0 = f_s
     cover        : apply c = 0.6 while v > 0
     IOM          : inert carbon [gC/m2]; None = Falloon et al. (1998) from SOC_in;
                    "fit" = the IOM that makes C_input hold SOC_in at equilibrium (needs

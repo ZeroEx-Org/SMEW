@@ -21,10 +21,11 @@ som:
       het_efold: 0.35          # [m] FG SOC by depth, results.soil carbon_organic x bulk density:
                                #     9.0 g/kg (0-15 cm) -> 5.5 g/kg (15-30 cm)
       root_beta: 0.961         # Jackson et al. (1996) Table 1, crops
+      # b_min 0.2 (moisture floor) is smew.rothc's default since 2026-12-01 (NEON LAJA, vault §8.2 pt 12)
       below_frac: 0.2          # ASSUMPTION: production below 30 cm = 20 % of 0-30 cm (0-30 % tested, §8.2)
 
 factors:
   porewater_draw: null       # dropped: no porewater in the initial state
-  co2_Cm:           {category: S, scope: G, dist: uniform, lo: 0.3, hi: 2.1,
+  co2_Cm:           {category: S, scope: G, dist: uniform, lo: 0.3, hi: 1.0,
                      source: "Moldrup et al. (2013) VZJ 12(3) SWLR media complexity factor: 2.1 = best fit of 290 intact cores, 1 = repacked soil, 0.3 = realistic upper limit (preferential paths)",
-                     note: "field-scale gas diffusivity is not settled (cores vs field profiles, vault §8.2); FG soil CO2 brackets Brook (1983) at Cm 0.3-1 and is ~3x above it at 2.1"}
+                     note: "range narrowed 2026-12-01 from 0.3-2.1 (cores): field checks put 2.1 several-fold too high in moist soil - FG vs Brook (1983) brackets at Cm 0.3-1, NEON LAJA measured soil CO2 fits Cm 0.3-0.6 (vault §8.2 pts 7, 12)"}
