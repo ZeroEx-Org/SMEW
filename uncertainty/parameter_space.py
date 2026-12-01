@@ -113,8 +113,11 @@ class SmewInputBuilder:
     base_input : read_input_data(...) dict for the farm (climate rows, PSD, etc.).
     """
 
-    def __init__(self, space, soil_draws, pw_draws, climate, base_input, dt=1 / 144):
+    def __init__(self, space, soil_draws, pw_draws, climate, base_input, dt=1 / 144, clay=None):
         self.space, self.climate, self.dt = space, climate, dt
+        # clay [%] per Unit from results.soil (InputUncertainty.texture()); used only by
+        # som_model="rothc" (run_SMEW reads input_data["clay"]). None = sheet value.
+        self.clay = dict(clay or {})
         self.base = dict(base_input)
         self.soil = {u: g.set_index("iteration") for u, g in soil_draws.groupby("unit")}
         self.order = {u: _pc1_order(g) for u, g in soil_draws.groupby("unit")}
@@ -170,6 +173,8 @@ class SmewInputBuilder:
                    rock_f_in=np.array(fixed["rock_f_in"]), SSA_in=fixed["SSA_in"],
                    diss_f=np.array(diss), RAI=fixed["RAI"], root_d=fixed["root_d"],
                    Si_in=0.0, CaCO3_in=0.0, MgCO3_in=0.0)
+        if unit in self.clay and np.isfinite(self.clay[unit]):
+            inp["clay"] = float(self.clay[unit])
         kw = dict(crops=crops, porosity="measured", forcing=forcing, K_CEC=st["K_CEC"],
                   co2_air=st["co2_air"], Ks_mult=v["Ks_mult"], interpolate_frozen=False,
                   dt=self.dt)

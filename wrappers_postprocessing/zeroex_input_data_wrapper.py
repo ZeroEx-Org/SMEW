@@ -412,7 +412,8 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
              freeze_on=False, rain=None, sec_phases=(), fe_mode="tracer",
              carb_scheme="legacy", sec_A_seed=None, crops=None, porosity=None,
              forcing=None, K_CEC=None, co2_air=None, keyword_add=1, Ks_mult=1.0,
-             dt=None, max_substeps=None, sec_rate_mult=None, sec_si_threshold=None):
+             dt=None, max_substeps=None, sec_rate_mult=None, sec_si_threshold=None,
+             som_model="legacy", rothc=None):
     """Run the full SMEW pipeline for a project data sheet.
 
     interpolate_frozen : rewrite the 13 series listed below across frozen steps.
@@ -456,6 +457,21 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     keyword_add : 1 (default) balances background solute losses, 0 switches it off
         (a structural variant: it changes the counterfactual).
     Ks_mult : multiplier on the texture-class saturated conductivity (default 1).
+    som_model : "legacy" (default, smew.respiration: k_dec fitted to co2_air) or "rothc"
+        (smew.rothc, item 7 stage O2: RothC-26.3 pools; soil CO2 is then predicted and
+        co2_air is ignored). The legacy default is bit-identical to runs before it existed.
+    rothc : dict of keyword arguments for smew.rothc (C_input [gC/m2/yr], IOM, dpm_rpm,
+        temp_fn, b_min, input_profile, diffusivity, Cm, ...). diffusivity defaults to
+        "MQ1961" (the legacy path's D); "SWLR" (Moldrup et al. 2013, Cm), "WLR_Marshall"
+        and "Penman1940" are alternatives (vault note §8.10). co2_profile (dict:
+        het_efold [m], root_beta, below_frac) sets the closure depth from where CO2 is
+        produced (§8.11); None keeps Zr/2. Both reach biogeochem_balance (D_co2, Z_CO2).
+        The rothc path also prints soil CO2 against Brook et al. (1983) at the run's AET
+        and stores it as data['pco2_brook']. Its "clay" [%] key wins over the Soil-sheet
+        `clay` row; one of the two is required. With neither IOM nor C_input given, the
+        default is IOM="fit" with smew.rothc's literature soybean+maize input
+        (C_INPUT_SOY_MAIZE), falling back to inverse mode, with a warning, when that input
+        cannot be fitted. rothc={"IOM": None} forces inverse mode.
     porosity : None (default) keeps the texture-class value from soil_const;
         "measured" uses 1 - rho_bulk/rho_s (rho_s from an optional `rho_s` sheet
         row, default 2.65 g/cm3); a number is used as is.
@@ -612,7 +628,50 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     SOC_in = rho_bulk*data_in.SOC_perc/100 #[gOC/m3]
 
     #SOC balance and respiration
-    [SOC, r_het, r_aut, D] = smew.respiration(data_in.ADD, SOC_in, CO2_air_in, ratio_aut_het, data_in.soil, s, v, k_v, data_in.Zr, temp_soil,dt,conv_mol, n_in=n_in)
+    rothc_info = None
+    co2_closure = {}
+    if som_model == "legacy":
+        [SOC, r_het, r_aut, D] = smew.respiration(data_in.ADD, SOC_in, CO2_air_in, ratio_aut_het, data_in.soil, s, v, k_v, data_in.Zr, temp_soil,dt,conv_mol, n_in=n_in)
+    elif som_model == "rothc":
+        kw = dict(rothc or {})
+        clay = kw.pop("clay", None)
+        if clay is None:
+            clay = getattr(data_in, 'clay', np.nan)
+        if clay is None or pd.isna(clay):
+            raise ValueError("som_model='rothc' needs clay [%]: a Soil-sheet `clay` row or rothc={'clay': ...}")
+        # default initialisation (decision 2026-11-12): IOM fitted so a literature
+        # soybean+maize input holds the measured SOC. If that input would hold MORE than
+        # the measured SOC (soil still accumulating, or a wetter/warmer site), the fit is
+        # impossible: fall back to inverse mode (Falloon IOM) and say so.
+        if "IOM" not in kw and "C_input" not in kw:
+            kw.update(IOM="fit", C_input=smew.C_INPUT_SOY_MAIZE)
+            if abs(data_in.Zr - 0.3) > 1e-9:
+                print(f"RothC: default C_input is for 0-30 cm; Zr = {data_in.Zr} m")
+        rothc_args = (SOC_in, float(clay), temp_soil, s, v, k_v, data_in.Zr, data_in.soil, dt, conv_mol)
+        try:
+            SOC, r_het, r_aut, D, rothc_info = smew.rothc(
+                *rothc_args, ratio_aut_het=ratio_aut_het, n_in=n_in, **kw)
+            rothc_info["init"] = "IOM fit" if kw.get("IOM") == "fit" else (
+                "inverse" if kw.get("C_input") is None else "given input")
+        except ValueError as e:
+            if kw.get("IOM") != "fit" or "IOM would be negative" not in str(e):
+                raise
+            print(f"RothC WARNING: {e}. Falling back to inverse mode (Falloon IOM).")
+            kw.pop("IOM"); kw.pop("C_input")
+            SOC, r_het, r_aut, D, rothc_info = smew.rothc(
+                *rothc_args, ratio_aut_het=ratio_aut_het, n_in=n_in, **kw)
+            rothc_info["init"] = "inverse (IOM fit impossible)"
+        # the SOM module sets the soil-CO2 closure: D only if not biogeochem's own MQ,
+        # Z_CO2 only if a production profile was given (else biogeochem's Zr/2)
+        if rothc_info['diffusivity'] != "MQ1961":
+            co2_closure['D_co2'] = D
+        if rothc_info['Z_CO2'] is not None:
+            co2_closure['Z_CO2'] = rothc_info['Z_CO2']
+        print(f"RothC: input {rothc_info['C_input_g_m2_yr']:.4g} gC/m2/yr, IOM {rothc_info['IOM']:.4g} gC/m2, "
+              f"mean modifier {rothc_info['m_mean']:.3g}, respired fraction {rothc_info['resp_frac']:.3f}, "
+              f"D model {rothc_info['diffusivity']}")
+    else:
+        raise ValueError(f"som_model must be 'legacy' or 'rothc', got {som_model!r}")
 
     # ---------------------------------------- #
     # SOIL BIOGEOCHEMISTRY
@@ -673,7 +732,8 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         pH_method=pH_method, reapply=reapply, ic_al_cap=ic_al_cap, ic_al_hold=ic_al_hold,
         sec_phases=sec_phases, fe_mode=fe_mode, carb_scheme=carb_scheme, plant_f=plant_f,
         sec_A_seed=sec_A_seed, sec_rate_mult=sec_rate_mult, sec_si_threshold=sec_si_threshold,
-        **({} if max_substeps is None else dict(max_substeps=int(max_substeps))))
+        **({} if max_substeps is None else dict(max_substeps=int(max_substeps))),
+        **co2_closure)
 
     # Interpolate zeros during frozen periods
     #
@@ -701,6 +761,15 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     data['v'] = v
     data['s_filtered'] = s_filtered
     data['value_col'] = input_data.get('value_col')
+
+    if som_model == "rothc":
+        # only on the new path, so the legacy output (and the golden masters) keep their keys
+        data['SOC'] = SOC             # [gOC/m3], for smew.ledger's organic-carbon row
+        data['rothc'] = rothc_info    # pools, per-step input, modifiers
+        # yardstick: Brook et al. (1983) soil pCO2 at this run's AET (vault note §8.11)
+        data['pco2_brook'] = b = smew.pco2_vs_brook(data['CO2_air'], T, E, v, dt, conv_mol)
+        print(f"Soil CO2: growing-season mean {b['smew_gs_mean_ppm']:.4g} ppm vs Brook (1983) "
+              f"{b['brook_ppm']:.4g} ppm at AET {b['AET_mm_yr']:.0f} mm/yr (ratio {b['ratio']:.2f})")
 
     '''
     Print rock weathering fractions for every year

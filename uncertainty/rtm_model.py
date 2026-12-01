@@ -190,6 +190,8 @@ def build_smew_model(space_path, sheet, sheet_col, n_iter=1000, seed=42, chirps_
         base = w.read_input_data(farm, sheet_col, input_file_name=str(sheet))
     start, end = sp.spec["n_years_forcing"]
     base.update(n_years=max(1, round((pd.Timestamp(end) - pd.Timestamp(start)).days / 365)))
-    b = SmewInputBuilder(sp, draws, pw, cf, base, dt=dt)
+    tex = iu.texture().set_index("unit")
+    clay = tex["clay"].dropna().astype(float).to_dict() if "clay" in tex else {}
+    b = SmewInputBuilder(sp, draws, pw, cf, base, dt=dt, clay=clay)
     td = target_dates(iu, pwt, farm, dep) if with_targets else None
     return SmewModel(b, w.run_SMEW, target_dates=td)
