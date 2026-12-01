@@ -2626,7 +2626,7 @@ def step(state, params, now, prev, dt, post_application=True, rock_now=None,
 # The run
 # ---------------------------------------------------------------------------
 
-def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None, plant_f=None, sec_rate_mult=None, sec_si_threshold=None):
+def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None, plant_f=None, sec_rate_mult=None, sec_si_threshold=None, D_co2=None, Z_CO2=None):
     '''Run the soil biogeochemistry over the whole forcing series.
 
     !!! Fe not modeled !!! -> set to zero to make the model run!!
@@ -2677,6 +2677,12 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
     biomass] for the active-uptake demand; a NaN entry keeps the default
     (0.1 * plant_nutr_f()). None (default) is bit-identical.
 
+    `D_co2` [m2/d, one value per step] and `Z_CO2` [m] override the soil-CO2 closure,
+    `Fs = D/Z_CO2 * (CO2_air - CO2_atm)`: the gas diffusivity (else Millington-Quirk
+    from s and n, below) and the depth of the gradient (else Zr/2, capped at 0.15 m).
+    The SOM module supplies both (smew.rothc: diffusivity model, production depth).
+    None, the defaults, are bit-identical to runs before they existed.
+
     The `D` argument is accepted and discarded. It has never been used: the CO2
     diffusivity is recomputed below from the moisture series before D is read,
     so the value smew.respiration returns and every notebook passes in has no
@@ -2701,6 +2707,14 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
     # soil CO2 diffusivity. NOTE: this shadows the D argument (see docstring).
     D_0 = smew.D_0()                                       # free-air [m2/d]
     D = D_0 * (1 - s) ** (10 / 3) * n ** (4 / 3)           # Mill-Quirk (1961)
+    if D_co2 is not None:
+        D = np.asarray(D_co2, dtype=float)
+        if D.shape != np.shape(s) or np.any(~np.isfinite(D)) or np.any(D < 0):
+            raise ValueError("D_co2 must be finite, >= 0, one value per step")
+    if Z_CO2 is not None:
+        if not (np.isfinite(Z_CO2) and 0 < Z_CO2 <= Zr):
+            raise ValueError(f"Z_CO2 must be in (0, Zr = {Zr}] m, got {Z_CO2}")
+        p = replace(p, Z_CO2=float(Z_CO2))
 
     # solute diffusivity in soil water
     Dw_0 = smew.Dw_0()
