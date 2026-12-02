@@ -208,6 +208,7 @@ class SoilParams:
     # grain sizes and the mixing degree (Anand et al. 2026; smew.wet_surface).
     xi_mode: str = "linear"
     mix_alpha: np.ndarray = None    # (n_blocks,) mixing degree per application, (0, 1]
+    mix_form: str = "geometric"     # pore of a grain: d^a dmax^(1-a) | "anand" a d + (1-a) dmax
     pore_zeta: np.ndarray = None    # pore model: diameters [m] (smew.retention)
     pore_F: np.ndarray = None       #             cumulative pore-volume fraction [-]
     # roughness "b20" (default): lambda = a d^b, b = 0.35 -- the Beerling 2020 form;

@@ -414,10 +414,10 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
              forcing=None, K_CEC=None, co2_air=None, keyword_add=1, Ks_mult=1.0,
              dt=None, max_substeps=None, sec_rate_mult=None, sec_si_threshold=None,
              som_model="legacy", rothc=None, xi_mode="linear", mix_alpha=1.0,
-             pore_model=None, roughness="b20", lambda0=None):
+             pore_model=None, roughness="b20", lambda0=None, mix_form="geometric"):
     """Run the full SMEW pipeline for a project data sheet.
 
-    xi_mode, mix_alpha, pore_model, roughness, lambda0 : plan item 1, passed to
+    xi_mode, mix_alpha, mix_form, pore_model, roughness, lambda0 : plan item 1, passed to
         smew.biogeochem_balance (wet surface of the rock and its roughness). The
         defaults are bit-identical. With xi_mode="pore" and pore_model=None the pore
         model is the Carsel & Parrish (1988) class curve of the sheet's texture,
@@ -779,7 +779,7 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         sec_phases=sec_phases, fe_mode=fe_mode, carb_scheme=carb_scheme, plant_f=plant_f,
         sec_A_seed=sec_A_seed, sec_rate_mult=sec_rate_mult, sec_si_threshold=sec_si_threshold,
         xi_mode=xi_mode, mix_alpha=mix_alpha, pore_model=pore_model,
-        roughness=roughness, lambda0=lambda0,
+        roughness=roughness, lambda0=lambda0, mix_form=mix_form,
         **({} if max_substeps is None else dict(max_substeps=int(max_substeps))),
         **co2_closure)
 

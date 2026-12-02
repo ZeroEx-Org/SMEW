@@ -13,6 +13,8 @@ What it asks:
   order       mean EW: one >= pore(a=1) >= pore(0.75) >= pore(0.5); xi in [0, 1]
   geometry    wet classes are the smallest of each block; only they shrink
   roughness   "const" gives one lambda = BET / sphere area; without BET it needs lambda0
+  mix_form    geometric == anand at alpha = 1; with a coarse tail (decision 8) the
+              geometric form keeps alpha graded where anand switches the rock off
 
 Synthetic case: harness.example_run with a 40-class log-normal PSD (median 100 um,
 2-600 um), BET 2 m2/g, 180 d at dt = 1/48 d.
@@ -105,6 +107,8 @@ def gate_modes():
              ("pore a=1", dict(xi_mode="pore", pore_model=LOAM, mix_alpha=1.0)),
              ("pore a=0.75", dict(xi_mode="pore", pore_model=LOAM, mix_alpha=0.75)),
              ("pore a=0.5", dict(xi_mode="pore", pore_model=LOAM, mix_alpha=0.5)),
+             ("pore a=0.75 anand", dict(xi_mode="pore", pore_model=LOAM, mix_alpha=0.75,
+                                        mix_form="anand")),
              ("pore const", dict(xi_mode="pore", pore_model=LOAM, roughness="const")),
              ("pore reapply", dict(xi_mode="pore", pore_model=LOAM, mix_alpha=(0.6, 1.0),
                                    reapply=(60, 500.0))),
@@ -142,6 +146,8 @@ def gate_modes():
         if name == "one const l0=5 noBET":
             lam = data["lamb"][:, 0]
             check(np.allclose(lam, 5.0), f"{name}: lambda = lambda0 on every class")
+    check(mean_EW["pore a=0.75"] >= mean_EW["pore a=0.75 anand"] * (1 - 1e-9),
+          "a=0.75: geometric weathers at least as much as anand")
     order = [mean_EW["one"], mean_EW["pore a=1"], mean_EW["pore a=0.75"], mean_EW["pore a=0.5"]]
     check(all(x >= y * (1 - 1e-9) for x, y in zip(order, order[1:])),
           "mean EW ordered: one >= a=1 >= a=0.75 >= a=0.5 "
@@ -165,7 +171,8 @@ def gate_roughness():
     except ValueError:
         check(True, "const without BET or lambda0 raises")
     for kw in [dict(xi_mode="pore"), dict(xi_mode="pore", pore_model=LOAM, mix_alpha=0),
-               dict(lambda0=5.0), dict(pore_model=LOAM), dict(xi_mode="wet")]:
+               dict(lambda0=5.0), dict(pore_model=LOAM), dict(xi_mode="wet"),
+               dict(xi_mode="pore", pore_model=LOAM, mix_form="harmonic")]:
         try:
             run(**kw)
             check(False, f"{kw} raises")
@@ -174,8 +181,31 @@ def gate_roughness():
     check(True, "inconsistent switches raise")
 
 
+def gate_mix_form():
+    print("mix_form (decision 8)")
+    d = np.logspace(np.log10(2e-6), np.log10(600e-6), 40)
+    for a in (1.0, 0.75, 0.5):
+        zg = wet_surface.pore_of_grain(d, a, "geometric")
+        za = wet_surface.pore_of_grain(d, a, "anand")
+        check(np.all(zg <= za * (1 + 1e-12)) and np.all(zg >= d * (1 - 1e-12)),
+              f"a={a}: d <= geometric pore <= anand pore (AM-GM)")
+    check(np.array_equal(wet_surface.pore_of_grain(d, 1.0, "geometric"), d)
+          and np.array_equal(wet_surface.pore_of_grain(d, 1.0, "anand"), d),
+          "alpha = 1: both forms put a grain in its own-size pore")
+    # Vulkaneifel-like tail: 97 % of mass below 1 mm, a few classes up to 3.3 mm
+    dt = np.logspace(np.log10(1e-6), np.log10(3.3e-3), 60)
+    psd = np.exp(-0.5 * (np.log(dt / 60e-6) / 1.3) ** 2); psd /= psd.sum()
+    SSA = 6 / (dt * 3e6); dd = np.gradient(dt)
+    s = np.linspace(0.3, 0.95, 14)
+    xg = wet_surface.xi_curve(s, LOAM, dt, SSA, psd, dd, [0.75], form="geometric")
+    xa = wet_surface.xi_curve(s, LOAM, dt, SSA, psd, dd, [0.75], form="anand")
+    check(np.all(xa == 0) and xg[-1] > 0.3 and np.all(np.diff(xg) >= 0),
+          f"coarse tail, a=0.75, s 0.3-0.95: anand xi max {xa.max():.2f}, "
+          f"geometric xi {xg[0]:.2f}-{xg[-1]:.2f}")
+
+
 if __name__ == "__main__":
-    for g in (gate_retention, gate_identity, gate_roughness, gate_modes):
+    for g in (gate_retention, gate_identity, gate_roughness, gate_mix_form, gate_modes):
         try:
             g()
         except Exception as e:

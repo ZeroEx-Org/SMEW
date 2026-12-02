@@ -471,7 +471,7 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
                     carb_scheme="legacy", sec_M0=None, plant_f=None,
                     sec_rate_mult=None, sec_si_threshold=None,
                     xi_mode="linear", mix_alpha=1.0, pore_model=None,
-                    roughness="b20", lambda0=None):
+                    roughness="b20", lambda0=None, mix_form="geometric"):
     """Every constant the run needs, looked up once.
 
     Previously these were ~30 locals resolved inline in the middle of
@@ -639,6 +639,8 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
     if mix_alpha.shape != (n_blocks,) or np.any(~(mix_alpha > 0)) or np.any(mix_alpha > 1):
         raise ValueError(f"mix_alpha: one value in (0, 1] per application ({n_blocks}), "
                          f"got {mix_alpha}")
+    if mix_form not in wet_surface.MIX_FORMS:
+        raise ValueError(f"mix_form must be one of {wet_surface.MIX_FORMS}, got {mix_form!r}")
     pore_zeta = pore_F = None
     if xi_mode == "pore":
         if pore_model is None:
@@ -676,7 +678,7 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
         carb_scheme=str(carb_scheme), sec_C=sec_C, sec_M0=M0,
         sec_k_mult=k_mult, sec_si_thr=si_thr,
         xi_mode=str(xi_mode), mix_alpha=mix_alpha, pore_zeta=pore_zeta,
-        pore_F=pore_F, roughness=str(roughness),
+        pore_F=pore_F, roughness=str(roughness), mix_form=str(mix_form),
     )
 
 
@@ -748,7 +750,7 @@ def _wet(p, s, d, SSA, psd, delta_d):
         zw = np.inf
     else:
         zw = retention.zeta_w(s, (p.pore_zeta, p.pore_F))
-    wet = wet_surface.wet_classes(d, zw, p.mix_alpha, p.n_blocks)
+    wet = wet_surface.wet_classes(d, zw, p.mix_alpha, p.n_blocks, p.mix_form)
     xi = wet_surface.wet_share(SSA, psd, delta_d, wet)[0]
     return wet, xi, zw
 
@@ -776,7 +778,7 @@ def _reapply(st, p):
         # state's moisture. EW stays rate * xi_old * SA_new for this one step; the
         # next step's shrinkage spreads exactly that EW over the wet classes, so
         # the two rock accounts still agree (tests/check_psd.py).
-        wet = wet_surface.wet_classes(d, st.zeta_w, p.mix_alpha, p.n_blocks)
+        wet = wet_surface.wet_classes(d, st.zeta_w, p.mix_alpha, p.n_blocks, p.mix_form)
         xi_wet = wet_surface.wet_share(SSA, psd, delta_d, wet)[0]
     return replace(st, M_min=M_min, M_rock=M_rock, rock_f=rock_f, d=d, delta_d=delta_d,
                    lamb=lamb, SSA=SSA, psd=psd, SA=SA, EW=st.Wr * SA * rock_f,
@@ -2727,7 +2729,7 @@ def step(state, params, now, prev, dt, post_application=True, rock_now=None,
 # The run
 # ---------------------------------------------------------------------------
 
-def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None, plant_f=None, sec_rate_mult=None, sec_si_threshold=None, D_co2=None, Z_CO2=None, xi_mode="linear", mix_alpha=1.0, pore_model=None, roughness="b20", lambda0=None):
+def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None, plant_f=None, sec_rate_mult=None, sec_si_threshold=None, D_co2=None, Z_CO2=None, xi_mode="linear", mix_alpha=1.0, pore_model=None, roughness="b20", lambda0=None, mix_form="geometric"):
     '''Run the soil biogeochemistry over the whole forcing series.
 
     !!! Fe not modeled !!! -> set to zero to make the model run!!
@@ -2782,8 +2784,10 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
     `xi_mode` sets the share of the rock surface in contact with water. "linear"
     (default, bit-identical) is the published SMEW, rate x s. "one" is every grain
     always wet. "pore" is Anand et al. (2026, WRR, doi:10.1029/2025WR041479): a
-    class of diameter d sits in a pore alpha*d + (1-alpha)*d_max and is wet when
-    that pore is below the largest water-filled one, read from `pore_model` =
+    class of diameter d sits in a pore d^alpha * d_max^(1-alpha) (mix_form
+    "geometric", default; "anand" = their alpha*d + (1-alpha)*d_max, which with a
+    coarse field tail makes alpha an on/off switch) and is wet when that pore is
+    below the largest water-filled one, read from `pore_model` =
     (zeta [m], F [-]) -- build it with smew.retention (pore_model_class(soil),
     pore_model_vg(...), pore_model_table(...)). `mix_alpha` in (0, 1] is the mixing
     degree, one value or one per application (reapply). Only wet classes shrink.
@@ -2816,7 +2820,7 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
                         plant_f=plant_f, sec_rate_mult=sec_rate_mult,
                         sec_si_threshold=sec_si_threshold,
                         xi_mode=xi_mode, mix_alpha=mix_alpha, pore_model=pore_model,
-                        roughness=roughness, lambda0=lambda0)
+                        roughness=roughness, lambda0=lambda0, mix_form=mix_form)
 
     # --- forcing derived from the inputs -------------------------------------
     T_K = temp_soil + 273.15
@@ -3040,7 +3044,8 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
         "sec_C": p.sec_C, "carb_scheme": p.carb_scheme,
         "M_sec": out["M_sec"], "W_sec": out["W_sec"],
         # --- plan item 1: wet surface (outside the contract, like the S-phases) ---
-        "xi_mode": p.xi_mode, "mix_alpha": p.mix_alpha, "roughness": p.roughness,
+        "xi_mode": p.xi_mode, "mix_alpha": p.mix_alpha, "mix_form": p.mix_form,
+        "roughness": p.roughness,
         "xi_wet": out["xi_wet"], "zeta_w": out["zeta_w"], "wet": out["wet"],
         "d": out["d"], "lamb": out["lamb"],       # (n_class, nt): which grains, how rough
         "Omega_sec": out["Omega_sec"], "clip_sec": out["clip_sec"],
