@@ -138,6 +138,36 @@ def som_kwargs(space, v):
     return dict(som_model="rothc", rothc=rc)
 
 
+def crop_calendar(crops, fixed, unit, v):
+    """The space's `crops` list (fixed block) -> smew.veg_calendar crops for one Unit.
+
+    Each entry: sow, harvest [DOY]; yield_kg_ha = number, {Unit: number}, or the name of
+    another fixed entry holding either; harvest_index = number or factor name; dry_matter
+    (grain dry-matter fraction, default 0.87); T_v [d] (default 70); optional sow_factor
+    (factor added to sow [d]), T_v_factor (factor multiplying T_v), units (only these Units
+    grow the crop). Full-canopy biomass k_v = yield x dry_matter / HI [g/m2]."""
+    if not isinstance(crops, list):
+        raise ValueError("fixed.crops must be a list of crop entries (sow, harvest, yield_kg_ha, ...)")
+    out = []
+    for c in crops:
+        if c.get("units") is not None and unit not in c["units"]:
+            continue
+        y = c["yield_kg_ha"]
+        if isinstance(y, str):
+            y = fixed[y]
+        if isinstance(y, dict):
+            y = y[unit]
+        hi = c["harvest_index"]
+        hi = v[hi] if isinstance(hi, str) else float(hi)
+        sow = float(c["sow"]) + (v[c["sow_factor"]] if c.get("sow_factor") else 0.0)
+        T_v = float(c.get("T_v", 70.0)) * (v[c["T_v_factor"]] if c.get("T_v_factor") else 1.0)
+        out.append(dict(sow=sow, harvest=float(c["harvest"]),
+                        k_v=float(y) / 10.0 * float(c.get("dry_matter", 0.87)) / hi, T_v=T_v))
+    if not out:
+        raise ValueError(f"no crop in the calendar for Unit {unit}")
+    return out
+
+
 class SmewInputBuilder:
     """Turns factor values into (input_data, run_SMEW kwargs) for one Unit.
 
@@ -213,9 +243,7 @@ class SmewInputBuilder:
         fixed = dict({k: f["value"] for k, f in fx.items() if "value" in f}, **(var.get("fixed") or {}))
         mineral = list(fixed["mineral"])
         diss = [v["diss_f_glass"] if m != "forsterite" else v["diss_f_forsterite"] for m in mineral]
-        y = fx["soy_yield_kg_ha"]["value"][unit] / 10.0               # kg/ha -> g/m2
-        crops = [dict(sow=288.0 + v["sow_shift"], harvest=41.0,
-                      k_v=y * 0.87 / v["harvest_index"], T_v=70.0 * v["T_v_mult"])]
+        crops = crop_calendar(fixed["crops"], fixed, unit, v)
         inp = dict(self.base, **st["input_data"])
         inp.update(soil=fixed["soil"], Zr=fixed["Zr"], rho_bulk=v["rho_bulk"],
                    SOC_perc=soil["OM"] / 10.0 / OM_TO_OC, ADD=fixed["ADD"],

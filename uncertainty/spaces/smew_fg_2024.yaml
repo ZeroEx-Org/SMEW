@@ -62,8 +62,8 @@ factors:
                      source: "assumption; k_v = control soybean yield x 0.87 / HI (Goldschmidt deck slide 15 yields)"}
   T_v_mult:         {category: C, scope: G, dist: uniform, lo: 0.8, hi: 1.2,
                      source: "assumption: soybean growth time 70 d +-20 %"}
-  sow_shift:        {category: C, scope: G, dist: uniform, lo: -15.0, hi: 15.0, unit: d,
-                     source: "assumption: sowing unknown, DOY 288 +-15 d; harvest fixed at DOY 41 (2025/26 sampling window)"}
+  sow_shift:        {category: C, scope: G, dist: uniform, lo: -1.5, hi: 1.5, unit: d,
+                     source: "soybean sowing 13-16 Oct 2024 = DOY 287-290 (farm report Tabela 07): DOY 288.5 +-1.5 d; harvest DOY 39 (5-10 Feb 2025). Was +-15 d (unknown) until 2026-12-02"}
 
   # ---- climate (ClimateRanges; observed forcing perturbed) ---------------------------------
   rain_mult:        {category: C, scope: G, dist: uniform, lo: 0.90, hi: 1.10, group: climate_water,
@@ -98,7 +98,27 @@ fixed:
   psd: {source: "data sheet = mean of CIPLAN LFQ-24/019 samples 1-3"}
   soil: {value: sandy clay loam, source: "farm-mean texture (decisions 25, 27)"}
   K_table_group: {value: sandy loam, source: "Na and Al exchange constants only (decision 32); low stakes"}
-  crops: {value: soybean only, source: "decision 32: sowing unknown, soybean only"}
+  # Crop calendar of this case (smew.veg_calendar, repeated every year). Read by
+  # SmewInputBuilder; nothing crop-specific is in the code. Per crop: sow/harvest [DOY],
+  # yield_kg_ha (number, per-Unit map, or the name of another fixed entry), harvest_index
+  # (number or a factor name), dry_matter, T_v [d]; optional sow_factor / T_v_factor
+  # (factor names added to sow / multiplying T_v) and units (only these Units grow it).
+  # Source: farm report "Relatório final Giraldi 2024-2025 EarthStone" (local only), read
+  # 2026-12-02 (vault "Soil organic matter and respiration" §8.2 point 14b).
+  crops:
+    source: "farm report 2024/25: soy sown 13-16 Oct 2024 (Tabela 07), harvested 5-10 Feb 2025; safrinha maize sown Feb 2025 (day not given), on plots 05, 11, 14, 15 only (12, 13 Brachiaria after the fire), harvested late Jul 2025, yields Tabela 27"
+    value:
+      - {name: soybean, sow: 288.5, sow_factor: sow_shift, harvest: 39.0,
+         yield_kg_ha: soy_yield_kg_ha, harvest_index: harvest_index, dry_matter: 0.87,
+         T_v: 70.0, T_v_factor: T_v_mult}
+      # ASSUMPTIONS (2026-12-02): sowing 15 Feb (DOY 46; report gives the month only);
+      # canopy ends at physiological maturity ~125 d after sowing (early hybrid P3898; DOY 171),
+      # the grain dries in the field until the late-July harvest; HI 0.5; T_v 70 d as soy.
+      # Plots 12 and 13 (Brachiaria for straw, not harvested) are left bare: veg_calendar
+      # exports the biomass at harvest, which a straw crop does not.
+      - {name: maize_safrinha, sow: 46.0, harvest: 171.0, harvest_index: 0.5, dry_matter: 0.87,
+         T_v: 70.0, units: [FG-TU-T, FG-TAR1-T, FG-T14U-T, FG-T15U-T],
+         yield_kg_ha: {FG-TU-T: 9198, FG-TAR1-T: 7002, FG-T14U-T: 9000, FG-T15U-T: 8502}}
   soy_yield_kg_ha: {source: "Goldschmidt deck slide 15, control bars",
                     value: {FG-TU-T: 4450, FG-TAR1-T: 4620, FG-TAR2-T: 4570, FG-TMR-T: 5000,
                             FG-T14U-T: 4700, FG-T15U-T: 4720, FG-C-2024-09: 4677}}

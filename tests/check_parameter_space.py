@@ -125,6 +125,21 @@ kr = som_kwargs(spr, spr.values(dict(spr.midpoint(), som_C_input=1.0)))
 check("(g) RothC space: som_C_input -> C_input (upper bound) with IOM fit",
       np.isclose(kr["rothc"]["C_input"], 740.0) and kr["rothc"]["IOM"] == "fit")
 
+# (h) crop calendar read from the space (no crop in the code)
+from uncertainty.parameter_space import crop_calendar  # noqa: E402
+fxb = {k: f["value"] for k, f in spb.fixed.items() if "value" in f}
+vb = spb.values(dict(spb.midpoint(), sow_shift=0.5, harvest_index=0.0))
+c14, c12 = crop_calendar(fxb["crops"], fxb, "FG-T14U-T", vb), crop_calendar(fxb["crops"], fxb, "FG-TAR2-T", vb)
+check("(h) FG calendar: soy + safrinha maize on T14U, soy only on TAR2 (Brachiaria plot)",
+      len(c14) == 2 and len(c12) == 1 and np.isclose(c14[0]["sow"], 288.5)
+      and np.isclose(c14[0]["k_v"], 470.0 * 0.87 / vb["harvest_index"])
+      and np.isclose(c14[1]["k_v"], 900.0 * 0.87 / 0.5) and c14[1]["sow"] == 46.0)
+try:
+    crop_calendar("soybean only", fxb, "FG-T14U-T", vb)
+    check("(h) a non-list calendar is refused", False)
+except ValueError:
+    check("(h) a non-list calendar is refused", True)
+
 from uncertainty.initial_state import smew_initial_state, smew_initial_state_solid  # noqa: E402
 soil_row = dict(pH=5.1, pH_solution=5.1, Ca=3.0, Mg=1.0, K=0.3, H_Al=2.5, Al=0.1)
 pw_row = dict(Ca=300.0, Mg=120.0, K=60.0, Na=80.0, Al_w=50.0, Alk=400.0)
