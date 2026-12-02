@@ -368,7 +368,8 @@ def report(results, show_pass=False):
 def example_run(seed=42, t_end=365, dt=1 / (24 * 6), diss_f=1.0, day1=1,
                 with_water=False, temp_av=13, gamma_on=False,
                 gamma_picard=0, mu_ref_CEC=None, freeze_on=False,
-                mg_phase="magnesite", pH_method="solution", rock=None, bio_kw=None):
+                mg_phase="magnesite", pH_method="solution", rock=None, bio_kw=None,
+                wrc=None):
     """One full SMEW pipeline with every input stated explicitly.
 
     Deterministic given seed: rain_stoc is the only stochastic stage.
@@ -383,7 +384,8 @@ def example_run(seed=42, t_end=365, dt=1 / (24 * 6), diss_f=1.0, day1=1,
 
     rock = {d_in, psd_perc_in, SSA_in, M_rock_in, ...} overrides the application
     (e.g. a multi-class PSD), and bio_kw is passed to biogeochem_balance as extra
-    keywords (e.g. xi_mode). None, the defaults, change nothing.
+    keywords (e.g. xi_mode). wrc is the moisture_balance retention array
+    (smew.retention.wrc_vg). None, the defaults, change nothing.
     """
     import numpy as np
     import smew
@@ -452,7 +454,7 @@ def example_run(seed=42, t_end=365, dt=1 / (24 * 6), diss_f=1.0, day1=1,
     # --- 3. moisture balance ---
     s, s_w, s_i, I, L, T, E, Q, Irr, n = smew.moisture_balance(
         rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
-        temp_soil, freeze_on)
+        temp_soil, freeze_on, *(() if wrc is None else (-1.0, 1.0, wrc)))
 
     # --- 4. organic carbon / respiration ---
     SOC, r_het, r_aut, D = smew.respiration(

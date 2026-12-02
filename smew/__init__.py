@@ -107,5 +107,7 @@ from smew.retention import (
     pore_model_vg,
     pore_model_class,
     pore_model_table,
-    zeta_w
+    zeta_w,
+    wrc_vg,
+    mualem_K
 )

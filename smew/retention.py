@@ -169,3 +169,60 @@ def s_of_h(h, model):
     """Relative saturation at suction head h [m], read off the pore model."""
     zeta, F = model
     return float(np.interp(capillary_diameter(h), zeta, F, left=F[0], right=F[-1]))
+
+
+# ---------------------------------------------------------------------------
+# W3: the same VG curve as the water balance's retention and conductivity
+# ---------------------------------------------------------------------------
+# Suction thresholds [MPa] for the bucket's three points. Wilting -1.5 MPa is the
+# agronomic convention. Hygroscopic -10 MPa (E stops) and stress onset -0.05 MPa
+# (s_i, Laio's s*; crop-specific, roughly -0.03 to -0.1) are PRIORS, not sourced
+# constants -- not yet checked against Laio et al. (2001) Table 1 (vault note,
+# decision 9). All three are arguments.
+PSI_H, PSI_W, PSI_I = -10.0, -1.5, -0.05
+M_PER_MPA = 1e6 / (998.2 * 9.81)           # suction head [m] per MPa, ~102.1
+MUALEM_L = 0.5                             # Mualem (1976) pore-connectivity exponent
+
+# Layout of the array moisture_balance takes as `wrc` (numba: one float64 array).
+WRC_FIELDS = ("s_r", "alpha_vg", "n_vg", "K_s", "l", "s_h", "s_w", "s_i", "theta_s")
+
+
+def s_vg(h, s_r, alpha_vg, n_vg):
+    """Relative saturation s = theta/theta_s at suction head h [m] (VG, relative form)."""
+    m = 1.0 - 1.0 / n_vg
+    Se = (1.0 + (alpha_vg * np.asarray(h, dtype=float)) ** n_vg) ** (-m)
+    return s_r + (1.0 - s_r) * Se
+
+
+def mualem_K(s, s_r, n_vg, K_s, l=MUALEM_L):
+    """Mualem-van Genuchten conductivity [m/d] at relative saturation s."""
+    m = 1.0 - 1.0 / n_vg
+    Se = np.clip((np.asarray(s, dtype=float) - s_r) / (1.0 - s_r), 0.0, 1.0)
+    return K_s * Se ** l * (1.0 - (1.0 - Se ** (1.0 / m)) ** m) ** 2
+
+
+def wrc_vg(soil=None, *, params=None, psi_h=PSI_H, psi_w=PSI_W, psi_i=PSI_I,
+           l=MUALEM_L):
+    """The `wrc` array for smew.moisture_balance (field order WRC_FIELDS).
+
+    soil : texture string (Carsel & Parrish class means), or
+    params : (theta_r, theta_s, alpha_vg [1/m], n_vg, K_s [m/d]) measured or from
+        a pedotransfer function (Rosetta).
+    psi_* [MPa, < 0] : suction at which E stops (s_h), T stops (s_w) and T/E
+        start to be limited (s_i).
+
+    The curve is used in relative form, s_r = theta_r / theta_s, so the run's
+    porosity n only sets how much water the layer stores; theta_s is carried
+    so a caller can use it as n (run_SMEW does when porosity is not given).
+    """
+    if (soil is None) == (params is None):
+        raise ValueError("give either soil or params")
+    src = vg_class(soil) if params is None else params
+    th_r, th_s, a, n_vg, K_s = (float(x) for x in src)
+    if not (0 <= th_r < th_s <= 1 and a > 0 and n_vg > 1 and K_s > 0 and l > -5):
+        raise ValueError(f"bad VG parameters {(th_r, th_s, a, n_vg, K_s, l)}")
+    if not (psi_h < psi_w < psi_i < 0):
+        raise ValueError("need psi_h < psi_w < psi_i < 0 [MPa]")
+    s_r = th_r / th_s
+    pts = [float(s_vg(-p * M_PER_MPA, s_r, a, n_vg)) for p in (psi_h, psi_w, psi_i)]
+    return np.array([s_r, a, n_vg, K_s, l, *pts, th_s], dtype=np.float64)

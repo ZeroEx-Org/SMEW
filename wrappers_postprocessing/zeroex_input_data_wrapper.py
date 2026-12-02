@@ -414,7 +414,8 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
              forcing=None, K_CEC=None, co2_air=None, keyword_add=1, Ks_mult=1.0,
              dt=None, max_substeps=None, sec_rate_mult=None, sec_si_threshold=None,
              som_model="legacy", rothc=None, xi_mode="linear", mix_alpha=1.0,
-             pore_model=None, roughness="b20", lambda0=None, mix_form="geometric"):
+             pore_model=None, roughness="b20", lambda0=None, mix_form="geometric",
+             wrc="laio", vg_params=None, wrc_psi=None):
     """Run the full SMEW pipeline for a project data sheet.
 
     xi_mode, mix_alpha, mix_form, pore_model, roughness, lambda0 : plan item 1, passed to
@@ -483,6 +484,15 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         default is IOM="fit" with smew.rothc's literature soybean+maize input
         (C_INPUT_SOY_MAIZE), falling back to inverse mode, with a warning, when that input
         cannot be fitted. rothc={"IOM": None} forces inverse mode.
+    wrc : plan item 1, W3. "laio" (default, bit-identical) is the Laio et al. (2001)
+        class table: leakage K_s s^(3+2b), tabulated s_h, s_w, s_i. "vg": one van
+        Genuchten curve gives Mualem leakage and s_h, s_w, s_i at the suction
+        thresholds wrc_psi = (psi_h, psi_w, psi_i) [MPa] (default -10, -1.5, -0.05;
+        smew.retention.wrc_vg). The curve is vg_params = (theta_r, theta_s, alpha
+        [1/m], n_vg, K_s [m/d]) or, if None, the Carsel & Parrish (1988) class means
+        of the sheet's texture. Ks_mult applies. Porosity is still set by `porosity`
+        (the VG curve is used in relative form, s_r = theta_r/theta_s); respiration
+        and RothC keep their Laio moisture thresholds (vault note, decision 9).
     porosity : None (default) keeps the texture-class value from soil_const;
         "measured" uses 1 - rho_bulk/rho_s (rho_s from an optional `rho_s` sheet
         row, default 2.65 g/cm3); a number is used as is.
@@ -599,10 +609,23 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
                        dtype=float) / 1000
     plant_f = None if np.all(np.isnan(plant_f)) else plant_f
 
+    # retention curve of the water balance (plan item 1, W3)
+    if wrc == "laio":
+        if vg_params is not None or wrc_psi is not None:
+            raise ValueError("vg_params and wrc_psi are only used with wrc='vg'")
+        wrc_arr = np.empty(0)
+    elif wrc == "vg":
+        psi = dict(zip(("psi_h", "psi_w", "psi_i"), wrc_psi)) if wrc_psi is not None else {}
+        wrc_arr = (smew.retention.wrc_vg(params=vg_params, **psi) if vg_params is not None
+                   else smew.retention.wrc_vg(data_in.soil, **psi))
+    else:
+        raise ValueError(f"wrc must be 'laio' or 'vg', got {wrc!r}")
+
     #moisture balance (I, Q [m], L, T, E [m/d])
     [s, s_w, s_i, I, L, T, E, Q, Irr, n] = smew.moisture_balance(
         rain, data_in.Zr, data_in.soil, ET0, v, k_v, keyword_wb, s_in,
-        t_end, dt, temp_soil, freeze_on, -1.0 if n_in is None else n_in, float(Ks_mult))
+        t_end, dt, temp_soil, freeze_on, -1.0 if n_in is None else n_in, float(Ks_mult),
+        wrc_arr)
 
     # Set soil moisture to (almost) zero at negative soil temperatures = freezing
     #

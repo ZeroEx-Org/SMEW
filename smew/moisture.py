@@ -11,11 +11,26 @@ from numba import njit
 # A module constant rather than None because this function is jitted and numba
 # specialises on the type of a default, not on None-ness.
 _NO_TEMP = np.empty(0, dtype=np.float64)
+# The default for `wrc`: the Laio (2001) table, bit-identical to before W3.
+_NO_WRC = np.empty(0, dtype=np.float64)
+
+
+@njit
+def _mualem(s, s_r, n_vg, K_s, l):
+    """Mualem-van Genuchten conductivity [m/d] (smew.retention.mualem_K, scalar)."""
+    Se = (s - s_r) / (1.0 - s_r)
+    if Se <= 0.0:
+        return 0.0
+    if Se > 1.0:
+        Se = 1.0
+    m = 1.0 - 1.0 / n_vg
+    return K_s * Se ** l * (1.0 - (1.0 - Se ** (1.0 / m)) ** m) ** 2
 
 
 @njit
 def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
-                     temp_soil=_NO_TEMP, freeze_on=False, n_in=-1.0, Ks_mult=1.0):
+                     temp_soil=_NO_TEMP, freeze_on=False, n_in=-1.0, Ks_mult=1.0,
+                     wrc=_NO_WRC):
     """Laio-type bucket water balance.
 
     k_v [g/m2] : full-canopy biomass. A scalar, or one value per step (a crop
@@ -25,6 +40,13 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
         measured bulk density (1 - rho_b/rho_s). <= 0 (default) keeps the class value.
     Ks_mult : multiplier on the class saturated conductivity K_s (pedotransfer
         uncertainty, Isometric module v1.0 Table 4: x 0.2-5). 1.0 (default) is exact.
+    wrc : plan item 1, W3. Empty (default) = the Laio et al. (2001) class table:
+        leakage K_s s^(3+2b) and tabulated s_h, s_w, s_i, bit-identical. Otherwise
+        the array from smew.retention.wrc_vg(...): leakage is Mualem-van Genuchten
+        K(s), and s_h, s_w, s_i are the VG saturations at the suction thresholds,
+        so retention, drainage and the stress points come from one curve. Ks_mult
+        multiplies the VG K_s. n is still soil_const's (or n_in): pass
+        n_in = theta_s (wrc[8]) to use the VG porosity, as run_SMEW does.
 
     FREEZING (P4). With `freeze_on` and a `temp_soil` series of the same length
     as the forcing, evaporation, transpiration and leakage are all set to zero
@@ -70,6 +92,12 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
     [s_h, s_w, s_i, b, K_s, n] = smew.soil_const(soil)       
     if n_in > 0:
         n = n_in
+    use_vg = len(wrc) > 0
+    if use_vg:
+        s_r, a_vg, n_vg, K_s, l_vg = wrc[0], wrc[1], wrc[2], wrc[3], wrc[4]
+        s_h, s_w, s_i = wrc[5], wrc[6], wrc[7]
+    else:
+        s_r, a_vg, n_vg, l_vg = 0.0, 0.0, 2.0, 0.5           # unused (typed for numba)
     K_s = K_s*Ks_mult
     kv = k_v*np.ones(len(v))     # scalar or per-step full-canopy biomass [g/m2]
     
@@ -130,7 +158,10 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
                 T[i] = ET0[i]*v[i]/kv[i]
 
             # Leakage [m/d]
-            L[i] = K_s*s[i]**(3+2*b)
+            if use_vg:
+                L[i] = _mualem(s[i], s_r, n_vg, K_s, l_vg)
+            else:
+                L[i] = K_s*s[i]**(3+2*b)
             
             # Moisture dynamics
             s[i+1] = s[i]+rain[i+1]/(n*Zr)-((E[i]+T[i]+L[i])/(n*Zr)*dt)
@@ -176,7 +207,10 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
     if keyword_wb == 0:
           
         # leakage [m/d]
-        L = K_s*s**(3+2*b)
+        if use_vg:
+            L = _mualem(s_in, s_r, n_vg, K_s, l_vg)*np.ones(len(s))
+        else:
+            L = K_s*s**(3+2*b)
         # Evaporation [m/d]
         if s_in>=s_h:
             E = (s_in-s_h)/((s_i+1)/2-s_h)*ET0*(1-v/kv)
