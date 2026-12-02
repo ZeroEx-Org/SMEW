@@ -102,7 +102,7 @@ from smew.complementary import (
 
 # plan item 1: retention curve and wet surface of the rock (smew.retention.*,
 # smew.wet_surface.* are the full modules)
-from smew import retention, wet_surface
+from smew import retention, wet_surface, porosity
 from smew.retention import (
     pore_model_vg,
     pore_model_class,

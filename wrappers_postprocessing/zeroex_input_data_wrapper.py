@@ -415,7 +415,8 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
              dt=None, max_substeps=None, sec_rate_mult=None, sec_si_threshold=None,
              som_model="legacy", rothc=None, xi_mode="linear", mix_alpha=1.0,
              pore_model=None, roughness="b20", lambda0=None, mix_form="geometric",
-             wrc="laio", vg_params=None, wrc_psi=None):
+             wrc="laio", vg_params=None, wrc_psi=None, porosity_mix=None, z_mix=None,
+             pore_update="auto"):
     """Run the full SMEW pipeline for a project data sheet.
 
     xi_mode, mix_alpha, mix_form, pore_model, roughness, lambda0 : plan item 1, passed to
@@ -493,6 +494,17 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         of the sheet's texture. Ks_mult applies. Porosity is still set by `porosity`;
         the thresholds are water contents, s_x = theta(psi_x)/n. Respiration and
         RothC keep their Laio moisture thresholds (vault note, decision 9).
+    porosity_mix : plan item 1, W4. None (default, bit-identical): the rock adds no
+        volume. "fill" (grains sit in pores) or "dilute" (grains add bulk volume)
+        lowers the layer porosity by V_rock/Zr or n0*V_rock/Zr (smew.porosity), from
+        the porosity that `porosity` gives; moisture, respiration and chemistry all
+        use it. Static: needs the application at t = 0 and no reapply (a step change
+        later in the run is plan item 6). z_mix [m] is the incorporation depth (None
+        = Zr); it sets the pore fill fraction of the mixed zone, printed, and with
+        xi_mode="pore" and porosity_mix="fill" the pore curve of the mixed zone is
+        updated (grains take their pores, smew.porosity.pore_model_filled) when
+        pore_update is True, or "auto" and the fill fraction is above 5 %
+        (Anand et al. 2026). Ignored when pore_model is given.
     porosity : None (default) keeps the texture-class value from soil_const;
         "measured" uses 1 - rho_bulk/rho_s (rho_s from an optional `rho_s` sheet
         row, default 2.65 g/cm3); a number is used as is.
@@ -602,6 +614,22 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         n_in = 1 - data_in.rho_bulk/rho_s
     else:
         n_in = float(porosity)
+
+    # mixture porosity (plan item 1, W4): static, from the application at t = 0
+    pore_fill = None
+    if porosity_mix is not None:
+        if float(data_in.t_app) > 0 or float(getattr(data_in, 'M_rock_re', 0) or 0) > 0:
+            raise ValueError("porosity_mix is static: it needs t_app = 0 and no reapply "
+                             "(a porosity step during the run is plan item 6)")
+        n0_mix = smew.soil_const(data_in.soil)[5] if n_in is None else n_in
+        z_mix_ = data_in.Zr if z_mix is None else float(z_mix)
+        V_rock = float(smew.porosity.rock_volume(np.sum(np.atleast_1d(data_in.M_rock_in))))
+        n_mix, n_in = smew.porosity.mixed_porosity(n0_mix, V_rock, z_mix_, data_in.Zr,
+                                                  porosity_mix)
+        pore_fill = smew.porosity.pore_fill_fraction(V_rock, n0_mix, z_mix_)
+        print(f"porosity_mix={porosity_mix}: rock {V_rock*1e3:.2f} L/m2 fills "
+              f"{100*pore_fill:.1f} % of the pore volume of the top {z_mix_:.2f} m; "
+              f"n {n0_mix:.3f} -> mixed zone {n_mix:.3f}, layer {n_in:.3f}")
 
     # Optional Plant-sheet rows v_f_Ca, v_f_Mg, v_f_K, v_f_Si: measured tissue contents
     # [g/kg dry biomass] for the uptake demand. Absent/empty rows keep the smew default.
@@ -787,6 +815,16 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     # plan item 1: wet surface and roughness
     if xi_mode == "pore" and pore_model is None:
         pore_model = smew.retention.pore_model_class(data_in.soil)
+        if porosity_mix == "fill" and (pore_update is True or (
+                pore_update == "auto" and pore_fill > smew.porosity.PORE_FILL_UPDATE)):
+            a0 = float(np.atleast_1d(mix_alpha)[0])
+            *pore_model, V_fill, V_disp = smew.porosity.pore_model_filled(
+                pore_model, n0_mix, z_mix_, d_in, V_rock * psd_perc_in / np.sum(psd_perc_in),
+                alpha=a0, form=mix_form, full=True)
+            pore_model = tuple(pore_model)
+            print(f"pore curve of the mixed zone updated: {100*V_fill/V_rock:.0f} % of the rock "
+                  f"volume took pores, {100*V_disp/V_rock:.0f} % is coarser than the soil's "
+                  f"pores and pushed it aside")
     if data_in.M_rock_in > 0 and not np.any(np.asarray(data_in.SSA_in, dtype=float) > 0) \
             and not (roughness == "const" and lambda0 is not None):
         warnings.warn("SSA_in (BET) is missing: the rock surface comes from the default "
