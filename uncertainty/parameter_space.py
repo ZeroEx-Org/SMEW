@@ -120,7 +120,9 @@ def som_kwargs(space, v):
     """run_SMEW kwargs for the space's SOM module (spec block `som`; vault note "Soil organic
     matter and respiration" §6). No block, or model "legacy": {} (the k_dec fit to the farm
     CO2, decision 34). model "rothc": som_model + the rothc settings of the block, with the
-    factor co2_Cm (if in the space) as the SWLR media complexity factor."""
+    factor co2_Cm (if in the space) as the SWLR media complexity factor and the factor
+    som_C_input (if in the space) as the plant C input [gC/m2/yr] with IOM="fit" (run_SMEW
+    falls back to inverse mode where the input would hold more than the measured SOC)."""
     som = space.spec.get("som") or {}
     model = som.get("model", "legacy")
     if model == "legacy":
@@ -131,6 +133,8 @@ def som_kwargs(space, v):
     if "co2_Cm" in v:
         rc["Cm"] = float(v["co2_Cm"])
         rc.setdefault("diffusivity", "SWLR")
+    if "som_C_input" in v:
+        rc.update(C_input=float(v["som_C_input"]), IOM="fit")
     return dict(som_model="rothc", rothc=rc)
 
 

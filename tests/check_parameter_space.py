@@ -8,7 +8,7 @@
       the second mineral only
   (e) Ks_mult = 1 is bit-identical; Ks_mult > 1 drains more
   (f) Table 4 secondary hooks: x1 / SI 0 bit-identical; rate and threshold act as expected
-  (g) `extends`: the RothC space = the base space - porewater_draw + co2_Cm, the `som`
+  (g) `extends`: the RothC space = the base space - porewater_draw + co2_Cm + som_C_input, the `som`
       block and initial_state "solid"; the base space gives no SOM kwargs (legacy), the
       RothC one som_model="rothc" with SWLR and Cm; the solid initial state uses no
       porewater (K_CEC: charge balance at RothC's t0 CO2, no CO2 target) and matches the porewater one's
@@ -111,8 +111,9 @@ except ValueError:
 # (g) RothC space via `extends`
 spr = ParameterSpace.load(os.path.join(REPO, "uncertainty", "spaces", "smew_fg_2024_rothc.yaml"))
 spb = ParameterSpace.load(os.path.join(REPO, "uncertainty", "spaces", "smew_fg_2024.yaml"))
-check("(g) extends: base factors kept, porewater_draw dropped, co2_Cm added last",
-      spr.names[:-1] == [n for n in spb.names if n != "porewater_draw"] and spr.names[-1] == "co2_Cm"
+check("(g) extends: base factors kept, porewater_draw dropped, co2_Cm and som_C_input added last",
+      spr.names[:-2] == [n for n in spb.names if n != "porewater_draw"]
+      and spr.names[-2:] == ["co2_Cm", "som_C_input"]
       and spr.fixed == spb.fixed and spr.spec["units"] == spb.spec["units"]
       and spr.name == "smew_fg_2024_rothc" and spr.spec["initial_state"] == "solid")
 check("(g) base space: no SOM kwargs (legacy)", som_kwargs(spb, spb.values(spb.midpoint())) == {})
@@ -120,6 +121,9 @@ kr = som_kwargs(spr, spr.values(dict(spr.midpoint(), co2_Cm=0.0)))
 check("(g) RothC space: som_model, SWLR, Cm = lower bound, profile",
       kr["som_model"] == "rothc" and kr["rothc"]["diffusivity"] == "SWLR"
       and np.isclose(kr["rothc"]["Cm"], 0.3) and kr["rothc"]["co2_profile"]["root_beta"] == 0.961)
+kr = som_kwargs(spr, spr.values(dict(spr.midpoint(), som_C_input=1.0)))
+check("(g) RothC space: som_C_input -> C_input (upper bound) with IOM fit",
+      np.isclose(kr["rothc"]["C_input"], 740.0) and kr["rothc"]["IOM"] == "fit")
 
 from uncertainty.initial_state import smew_initial_state, smew_initial_state_solid  # noqa: E402
 soil_row = dict(pH=5.1, pH_solution=5.1, Ca=3.0, Mg=1.0, K=0.3, H_Al=2.5, Al=0.1)

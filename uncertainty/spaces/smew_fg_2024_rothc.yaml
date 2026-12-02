@@ -29,3 +29,6 @@ factors:
   co2_Cm:           {category: S, scope: G, dist: uniform, lo: 0.3, hi: 1.0,
                      source: "Moldrup et al. (2013) VZJ 12(3) SWLR media complexity factor: 2.1 = best fit of 290 intact cores, 1 = repacked soil, 0.3 = realistic upper limit (preferential paths)",
                      note: "range narrowed 2026-12-01 from 0.3-2.1 (cores): field checks put 2.1 several-fold too high in moist soil - FG vs Brook (1983) brackets at Cm 0.3-1, NEON LAJA measured soil CO2 fits Cm 0.3-0.6 (vault §8.2 pts 7, 12)"}
+  som_C_input:      {category: S, scope: G, dist: uniform, lo: 400, hi: 740,
+                     source: "plant C input [gC/m2/yr], soybean + safrinha maize, 0-30 cm: Bolinder et al. (2007) allometry + IPCC (2019) Tables 11.1a/11.2 at Goias yields 530-700 (default 630, smew.C_INPUT_SOY_MAIZE); Souza et al. (2026) maize systems 4-6 t C/ha/yr; RothC inverse mode at FG 650-740",
+                     note: "added 2026-12-02 instead of choosing 630 or ~500 (vault §6 open 2): lo = Souza low end (also the direction of the Cerrado-grain SRDB Rs, 254-437), hi = inverse mode. With IOM fit; above the inverse-mode input the fit is impossible and run_SMEW falls back to inverse mode"}
