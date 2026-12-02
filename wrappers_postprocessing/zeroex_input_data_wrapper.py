@@ -487,12 +487,12 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
     wrc : plan item 1, W3. "laio" (default, bit-identical) is the Laio et al. (2001)
         class table: leakage K_s s^(3+2b), tabulated s_h, s_w, s_i. "vg": one van
         Genuchten curve gives Mualem leakage and s_h, s_w, s_i at the suction
-        thresholds wrc_psi = (psi_h, psi_w, psi_i) [MPa] (default -10, -1.5, -0.05;
+        thresholds wrc_psi = (psi_h, psi_w, psi_i) [MPa] (default -10, -3, -0.03, as Laio 2001;
         smew.retention.wrc_vg). The curve is vg_params = (theta_r, theta_s, alpha
         [1/m], n_vg, K_s [m/d]) or, if None, the Carsel & Parrish (1988) class means
-        of the sheet's texture. Ks_mult applies. Porosity is still set by `porosity`
-        (the VG curve is used in relative form, s_r = theta_r/theta_s); respiration
-        and RothC keep their Laio moisture thresholds (vault note, decision 9).
+        of the sheet's texture. Ks_mult applies. Porosity is still set by `porosity`;
+        the thresholds are water contents, s_x = theta(psi_x)/n. Respiration and
+        RothC keep their Laio moisture thresholds (vault note, decision 9).
     porosity : None (default) keeps the texture-class value from soil_const;
         "measured" uses 1 - rho_bulk/rho_s (rho_s from an optional `rho_s` sheet
         row, default 2.65 g/cm3); a number is used as is.

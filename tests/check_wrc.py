@@ -5,8 +5,8 @@
 
 What it asks:
   identity    moisture_balance with an explicit empty wrc == without (rtol 0)
-  curve       Mualem K(s): 0 at the residual, K_s at saturation, monotone; the
-              jitted kernel equals smew.retention.mualem_K; s_h <= s_w <= s_i
+  curve       Mualem K(theta): 0 at the residual, K_s at theta_s, monotone; the
+              jitted kernel equals smew.retention.mualem_K; theta_h <= theta_w <= theta_i
   water       a full run on wrc="vg" closes the water balance and every element
               ledger (harness.example_run, loam, 1 yr)
   drainage    annual drainage, mean s, E+T: Laio vs VG for every texture class on
@@ -64,15 +64,16 @@ def gate_curve():
     print("curve")
     for soil in retention.VG_CARSEL_PARRISH:
         w = retention.wrc_vg(soil)
-        s_r, n_vg, K_s, l = w[0], w[2], w[3], w[4]
-        s = np.linspace(0, 1, 401)
-        K = retention.mualem_K(s, s_r, n_vg, K_s, l)
-        kj = np.array([_mualem(x, s_r, n_vg, K_s, l) for x in s])
+        th_r, n_vg, K_s, l, th_s = w[0], w[2], w[3], w[4], w[8]
+        th = np.linspace(0, 0.6, 401)
+        K = retention.mualem_K(th, th_r, th_s, n_vg, K_s, l)
+        kj = np.array([_mualem(x, th_r, th_s, n_vg, K_s, l) for x in th])
         assert np.all(np.diff(K) >= -1e-15), soil
-        assert K[0] == 0 and abs(K[-1] - K_s) < 1e-12 * K_s, soil
+        assert K[0] == 0 and abs(K[-1] - K_s) < 1e-12 * K_s, soil       # 0.6 > every theta_s
         assert np.allclose(K, kj, rtol=1e-12, atol=0), soil
-        assert s_r <= w[5] <= w[6] <= w[7] < 1, soil
-    check(True, "12 classes: K(s_r) = 0, K(1) = K_s, monotone, jit == numpy, s_r <= s_h <= s_w <= s_i")
+        assert th_r <= w[5] <= w[6] <= w[7] < th_s, soil
+    check(True, "12 classes: K(theta_r) = 0, K(theta_s) = K_s, monotone, jit == numpy, "
+                "theta_r <= theta_h <= theta_w <= theta_i < theta_s")
     for bad in [lambda: retention.wrc_vg("loam", psi_w=-20.0),
                 lambda: retention.wrc_vg(params=(0.1, 0.4, 3.0, 0.9, 1.0)),
                 lambda: retention.wrc_vg("loam", params=(0.1, 0.4, 3.0, 1.5, 1.0)),

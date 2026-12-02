@@ -16,9 +16,9 @@ _NO_WRC = np.empty(0, dtype=np.float64)
 
 
 @njit
-def _mualem(s, s_r, n_vg, K_s, l):
+def _mualem(theta, theta_r, theta_s, n_vg, K_s, l):
     """Mualem-van Genuchten conductivity [m/d] (smew.retention.mualem_K, scalar)."""
-    Se = (s - s_r) / (1.0 - s_r)
+    Se = (theta - theta_r) / (theta_s - theta_r)
     if Se <= 0.0:
         return 0.0
     if Se > 1.0:
@@ -43,10 +43,10 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
     wrc : plan item 1, W3. Empty (default) = the Laio et al. (2001) class table:
         leakage K_s s^(3+2b) and tabulated s_h, s_w, s_i, bit-identical. Otherwise
         the array from smew.retention.wrc_vg(...): leakage is Mualem-van Genuchten
-        K(s), and s_h, s_w, s_i are the VG saturations at the suction thresholds,
-        so retention, drainage and the stress points come from one curve. Ks_mult
-        multiplies the VG K_s. n is still soil_const's (or n_in): pass
-        n_in = theta_s (wrc[8]) to use the VG porosity, as run_SMEW does.
+        K(theta = s n), and s_h, s_w, s_i = theta(psi)/n at the suction thresholds,
+        so retention, drainage and the stress points come from one curve and the
+        same suction means the same water whatever the porosity n (soil_const's or
+        n_in). Ks_mult multiplies the VG K_s. Water above theta_s drains at K_s.
 
     FREEZING (P4). With `freeze_on` and a `temp_soil` series of the same length
     as the forcing, evaporation, transpiration and leakage are all set to zero
@@ -94,10 +94,10 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
         n = n_in
     use_vg = len(wrc) > 0
     if use_vg:
-        s_r, a_vg, n_vg, K_s, l_vg = wrc[0], wrc[1], wrc[2], wrc[3], wrc[4]
-        s_h, s_w, s_i = wrc[5], wrc[6], wrc[7]
+        th_r, n_vg, K_s, l_vg, th_s = wrc[0], wrc[2], wrc[3], wrc[4], wrc[8]
+        s_h, s_w, s_i = wrc[5] / n, wrc[6] / n, wrc[7] / n
     else:
-        s_r, a_vg, n_vg, l_vg = 0.0, 0.0, 2.0, 0.5           # unused (typed for numba)
+        th_r, n_vg, l_vg, th_s = 0.0, 2.0, 0.5, 1.0           # unused (typed for numba)
     K_s = K_s*Ks_mult
     kv = k_v*np.ones(len(v))     # scalar or per-step full-canopy biomass [g/m2]
     
@@ -159,7 +159,7 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
 
             # Leakage [m/d]
             if use_vg:
-                L[i] = _mualem(s[i], s_r, n_vg, K_s, l_vg)
+                L[i] = _mualem(s[i]*n, th_r, th_s, n_vg, K_s, l_vg)
             else:
                 L[i] = K_s*s[i]**(3+2*b)
             
@@ -208,7 +208,7 @@ def moisture_balance(rain, Zr, soil, ET0, v, k_v, keyword_wb, s_in, t_end, dt,
           
         # leakage [m/d]
         if use_vg:
-            L = _mualem(s_in, s_r, n_vg, K_s, l_vg)*np.ones(len(s))
+            L = _mualem(s_in*n, th_r, th_s, n_vg, K_s, l_vg)*np.ones(len(s))
         else:
             L = K_s*s**(3+2*b)
         # Evaporation [m/d]

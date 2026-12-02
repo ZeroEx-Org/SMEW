@@ -174,30 +174,32 @@ def s_of_h(h, model):
 # ---------------------------------------------------------------------------
 # W3: the same VG curve as the water balance's retention and conductivity
 # ---------------------------------------------------------------------------
-# Suction thresholds [MPa] for the bucket's three points. Wilting -1.5 MPa is the
-# agronomic convention. Hygroscopic -10 MPa (E stops) and stress onset -0.05 MPa
-# (s_i, Laio's s*; crop-specific, roughly -0.03 to -0.1) are PRIORS, not sourced
-# constants -- not yet checked against Laio et al. (2001) Table 1 (vault note,
-# decision 9). All three are arguments.
-PSI_H, PSI_W, PSI_I = -10.0, -1.5, -0.05
+# Suction thresholds [MPa] for the bucket's three points: the ones Laio et al.
+# (2001, Adv. Water Resour. 24, 707-723, doi:10.1016/S0309-1708(01)00005-7) Table 1
+# used to compute SMEW's tabulated s_h, s_w, s* on the Clapp & Hornberger curve:
+# psi(s_h) = -10 MPa, psi(s_w) = -3 MPa (water-limited plants; -1.5 MPa is the
+# temperate-crop convention), psi(s*) = -0.03 MPa. With these defaults wrc="vg"
+# differs from the Laio table only in the curve. All three are arguments.
+PSI_H, PSI_W, PSI_I = -10.0, -3.0, -0.03
 M_PER_MPA = 1e6 / (998.2 * 9.81)           # suction head [m] per MPa, ~102.1
 MUALEM_L = 0.5                             # Mualem (1976) pore-connectivity exponent
 
 # Layout of the array moisture_balance takes as `wrc` (numba: one float64 array).
-WRC_FIELDS = ("s_r", "alpha_vg", "n_vg", "K_s", "l", "s_h", "s_w", "s_i", "theta_s")
+# Water contents are absolute [m3/m3]: the bucket divides by its own porosity n, so
+# the same suction gives the same water whatever n the run uses (soil_const, measured
+# bulk density, or theta_s).
+WRC_FIELDS = ("theta_r", "alpha_vg", "n_vg", "K_s", "l",
+              "theta_h", "theta_w", "theta_i", "theta_s")
 
 
-def s_vg(h, s_r, alpha_vg, n_vg):
-    """Relative saturation s = theta/theta_s at suction head h [m] (VG, relative form)."""
+def mualem_K(theta, theta_r, theta_s, n_vg, K_s, l=MUALEM_L):
+    """Mualem-van Genuchten conductivity [m/d] at water content theta [m3/m3].
+
+    Se = (theta - theta_r)/(theta_s - theta_r), clipped to [0, 1]: water above
+    theta_s (a run porosity n > theta_s) drains at K_s.
+    """
     m = 1.0 - 1.0 / n_vg
-    Se = (1.0 + (alpha_vg * np.asarray(h, dtype=float)) ** n_vg) ** (-m)
-    return s_r + (1.0 - s_r) * Se
-
-
-def mualem_K(s, s_r, n_vg, K_s, l=MUALEM_L):
-    """Mualem-van Genuchten conductivity [m/d] at relative saturation s."""
-    m = 1.0 - 1.0 / n_vg
-    Se = np.clip((np.asarray(s, dtype=float) - s_r) / (1.0 - s_r), 0.0, 1.0)
+    Se = np.clip((np.asarray(theta, dtype=float) - theta_r) / (theta_s - theta_r), 0.0, 1.0)
     return K_s * Se ** l * (1.0 - (1.0 - Se ** (1.0 / m)) ** m) ** 2
 
 
@@ -208,12 +210,9 @@ def wrc_vg(soil=None, *, params=None, psi_h=PSI_H, psi_w=PSI_W, psi_i=PSI_I,
     soil : texture string (Carsel & Parrish class means), or
     params : (theta_r, theta_s, alpha_vg [1/m], n_vg, K_s [m/d]) measured or from
         a pedotransfer function (Rosetta).
-    psi_* [MPa, < 0] : suction at which E stops (s_h), T stops (s_w) and T/E
-        start to be limited (s_i).
-
-    The curve is used in relative form, s_r = theta_r / theta_s, so the run's
-    porosity n only sets how much water the layer stores; theta_s is carried
-    so a caller can use it as n (run_SMEW does when porosity is not given).
+    psi_* [MPa, < 0] : suction at which E stops (theta_h), T stops (theta_w) and
+        T/E start to be limited (theta_i); moisture_balance turns them into
+        s_h, s_w, s_i by dividing by its porosity n.
     """
     if (soil is None) == (params is None):
         raise ValueError("give either soil or params")
@@ -223,6 +222,5 @@ def wrc_vg(soil=None, *, params=None, psi_h=PSI_H, psi_w=PSI_W, psi_i=PSI_I,
         raise ValueError(f"bad VG parameters {(th_r, th_s, a, n_vg, K_s, l)}")
     if not (psi_h < psi_w < psi_i < 0):
         raise ValueError("need psi_h < psi_w < psi_i < 0 [MPa]")
-    s_r = th_r / th_s
-    pts = [float(s_vg(-p * M_PER_MPA, s_r, a, n_vg)) for p in (psi_h, psi_w, psi_i)]
-    return np.array([s_r, a, n_vg, K_s, l, *pts, th_s], dtype=np.float64)
+    pts = [float(vg_theta(-p * M_PER_MPA, th_r, th_s, a, n_vg)) for p in (psi_h, psi_w, psi_i)]
+    return np.array([th_r, a, n_vg, K_s, l, *pts, th_s], dtype=np.float64)
