@@ -35,6 +35,30 @@ def veg(v_in, T_v, k_v, t0_v, temp_soil,dt, *, t_harvest=(), v_harvest=0.0):
 #------------------------------------------------------------------------------
  # crop calendar: several crops per year (e.g. soybean then safrinha maize)
 
+def active_crop(crops, day1, t_end, dt):
+    """Index of the crop in the field at each step of np.arange(0, t_end, dt); -1 = fallow.
+    Same season rule as veg_calendar (sow <= DOY < harvest, across the new year)."""
+    nt = len(np.arange(0, t_end, dt))
+    doy = (day1 - 1 + np.arange(nt) * dt) % 365 + 1          # [1, 366)
+    crop = -np.ones(nt, dtype=int)                           # active crop, -1 = fallow
+    for c, cr in enumerate(crops):
+        sw, hv = float(cr["sow"]), float(cr["harvest"])
+        inside = (doy >= sw) & (doy < hv) if sw < hv else (doy >= sw) | (doy < hv)
+        if np.any(inside & (crop >= 0)):
+            raise ValueError("crop seasons overlap")
+        crop[inside] = c
+    return crop
+
+
+def crop_series(crops, key, day1, t_end, dt, default=0.0):
+    """Per-step value of crops[c][key] for the crop in the field (default in a fallow or
+    where the crop has no such key). E.g. item 8's N uptake coefficient:
+    crop_series(crops, "N_up_frac", ...)."""
+    crop = active_crop(crops, day1, t_end, dt)
+    vals = np.array([float(cr.get(key, default)) for cr in crops] + [float(default)])
+    return vals[crop]                                        # crop -1 -> the default
+
+
 def veg_calendar(crops, day1, t_end, dt):
     """Biomass and full-canopy biomass for a repeating yearly crop calendar.
 
@@ -58,14 +82,7 @@ def veg_calendar(crops, day1, t_end, dt):
     respiration and biogeochem_balance.
     """
     nt = len(np.arange(0, t_end, dt))
-    doy = (day1 - 1 + np.arange(nt) * dt) % 365 + 1          # [1, 366)
-    crop = -np.ones(nt, dtype=int)                           # active crop, -1 = fallow
-    for c, cr in enumerate(crops):
-        sw, hv = float(cr["sow"]), float(cr["harvest"])
-        inside = (doy >= sw) & (doy < hv) if sw < hv else (doy >= sw) | (doy < hv)
-        if np.any(inside & (crop >= 0)):
-            raise ValueError("crop seasons overlap")
-        crop[inside] = c
+    crop = active_crop(crops, day1, t_end, dt)
     k_arr = np.array([float(cr["k_v"]) for cr in crops])
     if np.any(k_arr <= 0):
         raise ValueError("k_v must be > 0 for every crop")

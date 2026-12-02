@@ -683,7 +683,8 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
 
 
 def _forcing(s, v, I, L, T, Dw, D, r_het, r_aut, temp_soil, T_K,
-             k1, k2, k_w, k_H, K_CaCO3, K_MgCO3, K1, K2, K3, K4, DIC_rain, k_v):
+             k1, k2, k_w, k_H, K_CaCO3, K_MgCO3, K1, K2, K3, K4, DIC_rain, k_v,
+             N_up_frac=None):
     """One StepForcing per timestep.
 
     Built up front rather than on demand because the freezing logic needs to
@@ -697,7 +698,8 @@ def _forcing(s, v, I, L, T, Dw, D, r_het, r_aut, temp_soil, T_K,
                         k1=k1[i], k2=k2[i], k_w=k_w[i], k_H=k_H[i],
                         K_CaCO3=K_CaCO3[i], K_MgCO3=K_MgCO3[i],
                         K1=K1[i], K2=K2[i], K3=K3[i], K4=K4[i],
-                        DIC_rain=DIC_rain[i], k_v=k_v[i])
+                        DIC_rain=DIC_rain[i], k_v=k_v[i],
+                        **({} if N_up_frac is None else {"N_up_frac": N_up_frac[i]}))
             for i in range(len(s))]
 
 
@@ -1157,6 +1159,18 @@ def _initial_state(p, f0, pH_in, conc_in, f_CEC_in, Si_in, CaCO3_in, MgCO3_in,
     Alk_tot = (2 * Mg_tot + 2 * Ca_tot + Na_tot + K_tot
                - An * (p.n * f0.s * p.Zr * 1000))                     # [mol_c]
     An_tot = An * p.n * f0.s * p.Zr * 1000                            # [mol_c]
+    # item 8: the initial NO3 is part of the measured strong anions and NH4 of the
+    # cations, so An gives up (NO3_0 - NH4_0) and Alk_tot, hence the initial pH, is kept
+    NH4_tot0 = NO3_tot0 = NH40 = NO30 = 0.0
+    if p.n_on:
+        NH4_tot0, NO3_tot0 = p.n_NH4_0, p.n_NO3_0
+        An_tot = An_tot - (NO3_tot0 - NH4_tot0)
+        if An_tot < 0.0:
+            raise ValueError("initial NO3 - NH4 exceeds the strong-anion charge of the "
+                             "initial solution (An); lower NO3_0")
+        An = An_tot / (p.n * f0.s * p.Zr * 1000)
+        NH40, NO30 = (NH4_tot0 / (p.n * f0.s * p.Zr * 1000),
+                      NO3_tot0 / (p.n * f0.s * p.Zr * 1000))
     Al_tot = Al_w * p.n * p.Zr * f0.s * 1000 + (f_Al / 3) * p.CEC_tot * p.conv_Al
     Si_tot = Si * p.n * p.Zr * f0.s * 1000
 
@@ -1334,6 +1348,7 @@ def _initial_state(p, f0, pH_in, conc_in, f_CEC_in, Si_in, CaCO3_in, MgCO3_in,
         # No Fe in the initial condition: there is no Fe_in argument, and the
         # pool exists to account what the ROCK releases, which is zero at t=0.
         Fe=0.0, Fe_tot=0.0,
+        NH4=NH40, NH4_tot=NH4_tot0, NO3=NO30, NO3_tot=NO3_tot0,
         Al=Al, AlOH=AlOH, AlOH2=AlOH2, AlOH3=AlOH3, AlOH4=AlOH4,
         Al_w=Al_w, Al_tot=Al_tot, f_Al=f_Al, R_alk=R_alk,
         mu=mu, gamma_H=gamma_H,
@@ -1708,6 +1723,86 @@ def _sec_extent_carb(st, els, nC, logK, g, w, removed, removed_C, nZrs, L, T,
     return brentq(logO, -M_sol, 0.0, xtol=1e-14 * M_sol, rtol=1e-12)
 
 
+# --- item 8: light mineral-N budget -----------------------------------------
+M_N = 14.007                    # [g/mol]
+KGHA_TO_GM2 = 0.1               # kg/ha -> g/m2
+
+
+def _nitrogen_fluxes(p, state, now, prev, dt):
+    """Mineral-N fluxes over one step [mol-conv/d], from the state at its start.
+
+    Mineralisation  N_min = r_het / n_CN, as NH4 (ammonification, +1 eq alkalinity).
+                    At equilibrium all residue N is mineralised, so n_CN is the C:N
+                    of the plant input, not of the humus (vault §10).
+    Nitrification   k_nit f(T) f(s) f(pH) NH4_tot (-2 eq per N):
+                    f(T)  = Q10^((T - 25)/10), 0 below 0 degC
+                    f(s)  = s/0.6 up to s = 0.6, then down to 0.2 at s = 1 (aeration);
+                            ASSUMPTION, the shape of DayCent's WFPS curve, not its values
+                    f(pH) = 0.56 + atan(pi 0.45 (pH - 5))/pi, ASSUMPTION (the DayCent
+                            nitrification pH form as commonly quoted; not checked against
+                            Parton et al. 1996/2001), so faster where the rock raises pH
+    Uptake          the crop's N demand: biomass growth x now.N_up_frac (soil share of
+                    the N fraction), split between NH4 (-1 eq) and NO3 (+1 eq) by pool
+                    size, at most 90 % of the pools per step (the rest is N limitation)
+    Leaching        NO3 with drainage (+1 eq to what stays). NH4 is not leached: it is
+                    held on the exchange sites, which this light module does not resolve.
+    Deposition      constant NH4 and NO3 inputs.
+    """
+    T = prev.temp_soil
+    fT = p.n_Q10 ** ((T - 25.0) / 10.0) if T > 0.0 else 0.0
+    s = prev.s
+    fs = s / 0.6 if s <= 0.6 else 1.0 - 0.8 * (s - 0.6) / 0.4
+    fpH = 0.56 + np.arctan(np.pi * 0.45 * (state.pH - 5.0)) / np.pi
+    nit = p.n_k_nit * fT * max(fs, 0.0) * fpH * state.NH4_tot
+    N_min = prev.r_het / p.n_CN
+    dem = max(now.v - prev.v, 0.0) / dt * now.N_up_frac
+    avail = state.NH4_tot + state.NO3_tot
+    if avail > 0.0 and dem > 0.0:
+        up = min(dem, 0.9 * avail / dt)
+        up_NH4, up_NO3 = up * state.NH4_tot / avail, up * state.NO3_tot / avail
+    else:
+        up_NH4 = up_NO3 = 0.0
+    leach = prev.L * 1000 * state.NO3
+    return N_min, nit, up_NH4, up_NO3, leach
+
+
+NITROGEN_KEYS = ("CN", "k_nit", "Q10", "dep_NH4_kgha_yr", "dep_NO3_kgha_yr",
+                 "NH4_0_kgha", "NO3_0_kgha", "N_up_frac")
+
+
+def _nitrogen_params(p, nitrogen, nt, conv_mol):
+    """biogeochem_balance(nitrogen={...}) -> SoilParams fields + per-step N_up_frac.
+
+    CN                C:N of net mineralisation (default 30; the plant-input C:N)
+    k_nit             nitrification at 25 degC, optimal moisture and pH [1/d] (0.1;
+                      DayCent caps it at 0.15)
+    Q10               (2)
+    dep_NH4_kgha_yr, dep_NO3_kgha_yr
+                      deposition (2.5, 1.6: Markewitz et al. 2006, Brasilia bulk)
+    NH4_0_kgha, NO3_0_kgha
+                      initial pools in 0-Zr (0, 0)
+    N_up_frac         soil N taken per g of above-ground biomass grown [g N/g],
+                      scalar or one value per step (0: no uptake). For a crop calendar
+                      smew.crop_series builds it from each crop's N_frac x (1 - f_BNF).
+    """
+    unknown = set(nitrogen) - set(NITROGEN_KEYS)
+    if unknown:
+        raise ValueError(f"unknown nitrogen keys {sorted(unknown)}; allowed {NITROGEN_KEYS}")
+    g = lambda k, d: float(nitrogen.get(k, d))
+    mol = KGHA_TO_GM2 / M_N * conv_mol                    # kg N/ha -> mol-conv/m2
+    if g("CN", 30.0) <= 0 or g("k_nit", 0.1) < 0:
+        raise ValueError("nitrogen: CN must be > 0 and k_nit >= 0")
+    p = replace(p, n_on=True, n_CN=g("CN", 30.0), n_k_nit=g("k_nit", 0.1),
+                n_Q10=g("Q10", 2.0),
+                n_dep_NH4=g("dep_NH4_kgha_yr", 2.5) * mol / 365.0,
+                n_dep_NO3=g("dep_NO3_kgha_yr", 1.6) * mol / 365.0,
+                n_NH4_0=g("NH4_0_kgha", 0.0) * mol, n_NO3_0=g("NO3_0_kgha", 0.0) * mol)
+    f = np.broadcast_to(np.asarray(nitrogen.get("N_up_frac", 0.0), dtype=float), (nt,))
+    if np.any(~np.isfinite(f)) or np.any(f < 0):
+        raise ValueError("nitrogen: N_up_frac must be finite and >= 0")
+    return p, f / M_N * conv_mol                          # [mol-conv N / g biomass]
+
+
 def _step_once(state, params, now, prev, dt, post_application=True,
                rock_now=None, gam_in=None):
     """One forward-Euler-plus-implicit-solve timestep. See step() for the wrapper.
@@ -1835,6 +1930,12 @@ def _step_once(state, params, now, prev, dt, post_application=True,
     Fe_tot = state.Fe_tot + (np.sum(min_st[:, 6] * EW_p)
                              - prev.L * 1000 * state.Fe) * dt
     An_tot = state.An_tot + (p.I_An - (prev.L + prev.T) * state.An * 1000) * dt
+    # item 8: mineral N (a separate statement: with n_on False nothing above moved)
+    NH4_tot = NO3_tot = N_min = N_nit = N_up_NH4 = N_up_NO3 = N_leach = 0.0
+    if p.n_on:
+        N_min, N_nit, N_up_NH4, N_up_NO3, N_leach = _nitrogen_fluxes(p, state, now, prev, dt)
+        NH4_tot = state.NH4_tot + (N_min + p.n_dep_NH4 - N_nit - N_up_NH4) * dt
+        NO3_tot = state.NO3_tot + (p.n_dep_NO3 + N_nit - N_up_NO3 - N_leach) * dt
     IC_tot = (state.IC_tot + now.I * 1000 * now.DIC_rain - ADV
               + (state.W_CaCO3 + state.W_MgCO3 + prev.r_het + prev.r_aut
                  - state.Fs - prev.L * 1000 * state.DIC) * dt)
@@ -1900,6 +2001,8 @@ def _step_once(state, params, now, prev, dt, post_application=True,
               (state.Al_tot, Al_tot), (state.Si_tot, Si_tot),
               (state.An_tot, An_tot), (state.IC_tot, IC_tot),
               (state.Fe_tot, Fe_tot))
+    if p.n_on:
+        _pools = _pools + ((state.NH4_tot, NH4_tot), (state.NO3_tot, NO3_tot))
     _floor = SCALE_FLOOR * max(abs(_p) for _p, _ in _pools)
     dt_max = float("inf")
     for _pool, _tent in _pools:
@@ -1925,6 +2028,11 @@ def _step_once(state, params, now, prev, dt, post_application=True,
         clip_An = -An_tot; An_tot = 0.0
     if IC_tot < 0.0:
         clip_C = -IC_tot; IC_tot = 0.0
+    clip_NH4 = clip_NO3 = 0.0
+    if NH4_tot < 0.0:
+        clip_NH4 = -NH4_tot; NH4_tot = 0.0
+    if NO3_tot < 0.0:
+        clip_NO3 = -NO3_tot; NO3_tot = 0.0
 
     # Alk_tot is DEFINED from the cation pools rather than integrated, so it is
     # formed after they are final. It is a charge balance and may legitimately
@@ -1937,6 +2045,11 @@ def _step_once(state, params, now, prev, dt, post_application=True,
     # Fe2+ chemistry. A separate statement: "tracer"/"oxic" are bit-identical.
     if p.fe_mode == "reduced":
         Alk_tot = Alk_tot + 2 * Fe_tot
+    # item 8: NH4+ is a cation and NO3- a strong anion of the charge balance, so every
+    # N process moves alkalinity through the pools (ammonification +1, nitrification
+    # -2, NH4 uptake -1, NO3 uptake +1 eq per N); held aqueous, as the Fe tracer
+    if p.n_on:
+        Alk_tot = Alk_tot + NH4_tot - NO3_tot
 
     # implicit system.
     #
@@ -2169,6 +2282,8 @@ def _step_once(state, params, now, prev, dt, post_application=True,
     Si = Si_tot / nZrs                                     # [mol-conv/l]
     An = An_tot / nZrs                                     # [mol_c-conv/l]
     Fe = Fe_tot / nZrs                                     # [mol-conv/l], tracer
+    NH4 = NH4_tot / nZrs                                   # [mol-conv/l], item 8
+    NO3 = NO3_tot / nZrs
 
     # CO2 diff flux
     Fs = now.D / (p.Z_CO2) * (CO2_air - p.CO2_atm) * 1000  # [mol/d]
@@ -2365,6 +2480,9 @@ def _step_once(state, params, now, prev, dt, post_application=True,
         clip_Fe=clip_Fe,
         clip_CaCO3=clip_CaCO3, clip_MgCO3=clip_MgCO3, clip_M_min=clip_M_min,
         clip_psd=clip_psd,
+        NH4=NH4, NH4_tot=NH4_tot, NO3=NO3, NO3_tot=NO3_tot,
+        N_min=N_min, N_nit=N_nit, N_up_NH4=N_up_NH4, N_up_NO3=N_up_NO3,
+        N_leach=N_leach, clip_NH4=clip_NH4, clip_NO3=clip_NO3,
         dt_max=dt_max, n_substeps=1.0,
         M_sec=M_sec, W_sec=W_sec, Omega_sec=Omega_sec, clip_sec=clip_sec,
         lim_sec=lim_sec,
@@ -2729,7 +2847,7 @@ def step(state, params, now, prev, dt, post_application=True, rock_now=None,
 # The run
 # ---------------------------------------------------------------------------
 
-def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None, plant_f=None, sec_rate_mult=None, sec_si_threshold=None, D_co2=None, Z_CO2=None, xi_mode="linear", mix_alpha=1.0, pore_model=None, roughness="b20", lambda0=None, mix_form="geometric"):
+def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None, plant_f=None, sec_rate_mult=None, sec_si_threshold=None, D_co2=None, Z_CO2=None, xi_mode="linear", mix_alpha=1.0, pore_model=None, roughness="b20", lambda0=None, mix_form="geometric", nitrogen=None):
     '''Run the soil biogeochemistry over the whole forcing series.
 
     !!! Fe not modeled !!! -> set to zero to make the model run!!
@@ -2837,6 +2955,11 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
             raise ValueError(f"Z_CO2 must be in (0, Zr = {Zr}] m, got {Z_CO2}")
         p = replace(p, Z_CO2=float(Z_CO2))
 
+    # item 8: light mineral-N budget (None = off, bit-identical)
+    N_up_frac = None
+    if nitrogen is not None:
+        p, N_up_frac = _nitrogen_params(p, nitrogen, nt, conv_mol)
+
     # solute diffusivity in soil water
     Dw_0 = smew.Dw_0()
     Dw = Dw_0 * (n * s) ** 2      # Archie 1942, Grathwohl 1998 (book)
@@ -2862,7 +2985,8 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
     forcing = _forcing(s, v, I, L, T, Dw, D, r_het, r_aut, temp_soil, T_K,
                        k1, k2, k_w, k_H, K_CaCO3_t, K_MgCO3_t,
                        K1_t, K2_t, K3_t, K4_t, DIC_rain,
-                       np.broadcast_to(np.asarray(k_v, dtype=float), np.shape(v)))
+                       np.broadcast_to(np.asarray(k_v, dtype=float), np.shape(v)),
+                       N_up_frac=N_up_frac)
 
     # --- storage --------------------------------------------------------------
     out = {k: np.zeros(nt) for k in STATE_1D}
@@ -3047,6 +3171,10 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
         "xi_mode": p.xi_mode, "mix_alpha": p.mix_alpha, "mix_form": p.mix_form,
         "roughness": p.roughness,
         "xi_wet": out["xi_wet"], "zeta_w": out["zeta_w"], "wet": out["wet"],
+        # --- item 8: mineral N (outside the contract; zeros with nitrogen off) ---
+        "n_on": p.n_on, "n_CN": p.n_CN, "n_dep_NH4": p.n_dep_NH4, "n_dep_NO3": p.n_dep_NO3,
+        **{k: out[k] for k in ("NH4", "NH4_tot", "NO3", "NO3_tot", "N_min", "N_nit",
+                               "N_up_NH4", "N_up_NO3", "N_leach", "clip_NH4", "clip_NO3")},
         "d": out["d"], "lamb": out["lamb"],       # (n_class, nt): which grains, how rough
         "Omega_sec": out["Omega_sec"], "clip_sec": out["clip_sec"],
         "lim_sec": out["lim_sec"],

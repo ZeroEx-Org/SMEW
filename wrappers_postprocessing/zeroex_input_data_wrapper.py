@@ -408,6 +408,17 @@ def read_input_data(project_name, value_col, input_file_name=None):
 
     return input_data
 
+def _nitrogen_kw(nitrogen, crops, day1, t_end, dt):
+    """run_SMEW's nitrogen dict -> biogeochem_balance's: the per-step uptake coefficient
+    from the crop calendar (N_frac x (1 - f_BNF) of the crop in the field) unless given."""
+    nk = dict(nitrogen)
+    if "N_up_frac" not in nk and crops is not None:
+        cr = [dict(c, N_up_frac=float(c.get("N_frac", 0.0)) * (1 - float(c.get("f_BNF", 0.0))))
+              for c in crops]
+        nk["N_up_frac"] = smew.crop_series(cr, "N_up_frac", day1, t_end, dt)
+    return nk
+
+
 def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
              freeze_on=False, rain=None, sec_phases=(), fe_mode="tracer",
              carb_scheme="legacy", sec_A_seed=None, crops=None, porosity=None,
@@ -416,8 +427,14 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
              som_model="legacy", rothc=None, xi_mode="linear", mix_alpha=1.0,
              pore_model=None, roughness="b20", lambda0=None, mix_form="geometric",
              wrc="laio", vg_params=None, wrc_psi=None, porosity_mix=None, z_mix=None,
-             pore_update="auto"):
+             pore_update="auto", nitrogen=None):
     """Run the full SMEW pipeline for a project data sheet.
+
+    nitrogen : item 8, light mineral-N budget (vault "Soil organic matter and
+        respiration" §10), passed to smew.biogeochem_balance; None = off (bit-identical).
+        Keys: CN, k_nit, Q10, dep_NH4_kgha_yr, dep_NO3_kgha_yr, NH4_0_kgha, NO3_0_kgha,
+        N_up_frac. Without N_up_frac and with a crop calendar, the uptake coefficient
+        comes from each crop's N_frac x (1 - f_BNF) [g N/g above-ground biomass].
 
     xi_mode, mix_alpha, mix_form, pore_model, roughness, lambda0 : plan item 1, passed to
         smew.biogeochem_balance (wet surface of the rock and its roughness). The
@@ -841,6 +858,7 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         sec_A_seed=sec_A_seed, sec_rate_mult=sec_rate_mult, sec_si_threshold=sec_si_threshold,
         xi_mode=xi_mode, mix_alpha=mix_alpha, pore_model=pore_model,
         roughness=roughness, lambda0=lambda0, mix_form=mix_form,
+        **({} if nitrogen is None else dict(nitrogen=_nitrogen_kw(nitrogen, crops, data_in.day1, t_end, dt))),
         **({} if max_substeps is None else dict(max_substeps=int(max_substeps))),
         **co2_closure)
 

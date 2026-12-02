@@ -91,6 +91,8 @@ from smew.rothc import (
 from smew.vegetation import (
     veg,
     veg_calendar,
+    active_crop,
+    crop_series,
     up_act
 )
 
