@@ -134,6 +134,9 @@ class SmewModel(RTMModel):
             if b is not None:
                 res.diagnostics.update(soil_co2_gs_ppm=b["smew_gs_mean_ppm"],
                                        brook_ppm=b["brook_ppm"], aet_mm_yr=b["AET_mm_yr"])
+            r = out[False].get("resp_annual")  # g C/m2/yr, for the SRDB check
+            if r is not None:
+                res.diagnostics.update({f"{k}_gC_m2_yr": v for k, v in r.items()})
             # calibration targets at the field dates
             td = self.target_dates.get(unit)
             if td:

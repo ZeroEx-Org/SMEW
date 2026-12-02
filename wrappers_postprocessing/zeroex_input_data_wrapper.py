@@ -795,6 +795,15 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         data['rothc'] = rothc_info    # pools, per-step input, modifiers
         # yardstick: Brook et al. (1983) soil pCO2 at this run's AET (vault note §8.11)
         data['pco2_brook'] = b = smew.pco2_vs_brook(data['CO2_air'], T, E, v, dt, conv_mol)
+        # annual respiration [g C/m2/yr], run mean: the SRDB check (vault note §8.2 point 11;
+        # Brazilian cropland Rs median 783, IQR 439-1149)
+        MM_C = smew.MM(conv_mol)[5]
+        data['resp_annual'] = r = dict(
+            R_h=float(np.mean(r_het) * 365 * MM_C), R_a=float(np.mean(r_aut) * 365 * MM_C),
+            C_input=float(rothc_info['C_input_g_m2_yr']))
+        r['R_s'] = r['R_h'] + r['R_a']
+        print(f"Respiration: R_h {r['R_h']:.0f}, R_a {r['R_a']:.0f}, R_s {r['R_s']:.0f} g C/m2/yr "
+              f"(SRDB Brazilian cropland R_s median 783, IQR 439-1149)")
         print(f"Soil CO2: growing-season mean {b['smew_gs_mean_ppm']:.4g} ppm vs Brook (1983) "
               f"{b['brook_ppm']:.4g} ppm at AET {b['AET_mm_yr']:.0f} mm/yr (ratio {b['ratio']:.2f})")
 
