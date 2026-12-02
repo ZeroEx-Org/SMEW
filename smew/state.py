@@ -201,6 +201,18 @@ class SoilParams:
     # supersaturation threshold SI below which a carbonate does not precipitate (0-1).
     sec_k_mult: np.ndarray = None   # (n_sec,) [-], 1 = the table's rate
     sec_si_thr: np.ndarray = None   # (n_sec,) [log10 Omega], 0 = precipitate at saturation
+    # --- Plan item 1 (W2): wet surface of the rock powder ----------------------
+    # xi_mode "linear" (default) is the published SMEW: the rate is scaled by the
+    # soil moisture s, bit-identical. "one": every grain always wet (zero-order,
+    # Beerling 2020 / SCEPTER). "pore": xi from the pore-size distribution, the
+    # grain sizes and the mixing degree (Anand et al. 2026; smew.wet_surface).
+    xi_mode: str = "linear"
+    mix_alpha: np.ndarray = None    # (n_blocks,) mixing degree per application, (0, 1]
+    pore_zeta: np.ndarray = None    # pore model: diameters [m] (smew.retention)
+    pore_F: np.ndarray = None       #             cumulative pore-volume fraction [-]
+    # roughness "b20" (default): lambda = a d^b, b = 0.35 -- the Beerling 2020 form;
+    # "const": b = 0, one lambda per run (Kukla et al. 2026, CarbonPlan Modeling Bytes 02)
+    roughness: str = "b20"
 
 
 @dataclass(slots=True)
@@ -260,12 +272,18 @@ STATE_1D = (
     "clip_Ca", "clip_Mg", "clip_K", "clip_Na", "clip_Al", "clip_Si",
     "clip_An", "clip_C", "clip_Fe", "clip_CaCO3", "clip_MgCO3", "clip_psd",
     "dt_max", "n_substeps",
+    # plan item 1: the wet share of the rock surface [-] and the largest water-filled
+    # pore [m] (0 in xi_mode "linear", where xi_wet is just s; inf when all are full)
+    "xi_wet", "zeta_w",
 )
 STATE_MIN = ("EW", "Wr", "Omega", "M_min", "rock_f",
              "clip_M_min")                                # (n_mineral, n_steps)
 STATE_PSD = ("d", "delta_d", "lamb", "SSA", "psd")        # (n_class,   n_steps)
 # S1: per secondary phase. (0, n_steps) when no phase is on.
 STATE_SEC = ("M_sec", "W_sec", "Omega_sec", "clip_sec", "lim_sec")
+# plan item 1: per class, (n_class, n_steps) with xi_mode "one"/"pore", (0, n_steps) with
+# "linear" -- an n_class x n_steps float array is ~200 MB on a 5-yr 10-min field run
+STATE_WET = ("wet",)
 
 
 @dataclass(slots=True)
@@ -345,6 +363,12 @@ class SoilState:
     # the step actually needed (1 when nothing was wrong).
     dt_max: float = float("inf")
     n_substeps: float = 1.0
+    # plan item 1 (W2). wet: 1 for each diameter class in a water-filled pore, 0 if
+    # not; empty in xi_mode "linear", which does not use it. Carried because the
+    # NEXT step shrinks only the classes that were wet when EW was computed.
+    xi_wet: float = 0.0
+    zeta_w: float = 0.0
+    wet: np.ndarray = None
 
     # -- S1: secondary minerals, one entry per phase in SoilParams.sec_phases --
     # M_sec      the solid formed so far [mol-conv per m2]
@@ -381,7 +405,7 @@ class SoilState:
         """
         for k in STATE_1D:
             out[k][i] = getattr(self, k)
-        for k in STATE_MIN + STATE_PSD + STATE_SEC:
+        for k in STATE_MIN + STATE_PSD + STATE_SEC + STATE_WET:
             out[k][:, i] = getattr(self, k)
 
     @classmethod
@@ -393,7 +417,7 @@ class SoilState:
         out of the output arrays.
         """
         kw = {k: out[k][i] for k in STATE_1D}
-        kw.update({k: out[k][:, i].copy() for k in STATE_MIN + STATE_PSD + STATE_SEC})
+        kw.update({k: out[k][:, i].copy() for k in STATE_MIN + STATE_PSD + STATE_SEC + STATE_WET})
         return cls(**kw)
 
     def copy(self):

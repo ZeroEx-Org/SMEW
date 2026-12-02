@@ -368,7 +368,7 @@ def report(results, show_pass=False):
 def example_run(seed=42, t_end=365, dt=1 / (24 * 6), diss_f=1.0, day1=1,
                 with_water=False, temp_av=13, gamma_on=False,
                 gamma_picard=0, mu_ref_CEC=None, freeze_on=False,
-                mg_phase="magnesite", pH_method="solution"):
+                mg_phase="magnesite", pH_method="solution", rock=None, bio_kw=None):
     """One full SMEW pipeline with every input stated explicitly.
 
     Deterministic given seed: rain_stoc is the only stochastic stage.
@@ -380,6 +380,10 @@ def example_run(seed=42, t_end=365, dt=1 / (24 * 6), diss_f=1.0, day1=1,
     freeze_on switches P4 on: no evaporation, transpiration or leakage while
     the soil is frozen. False is bit-identical, and this case never freezes at
     the default temp_av anyway -- lower temp_av to exercise it.
+
+    rock = {d_in, psd_perc_in, SSA_in, M_rock_in, ...} overrides the application
+    (e.g. a multi-class PSD), and bio_kw is passed to biogeochem_balance as extra
+    keywords (e.g. xi_mode). None, the defaults, change nothing.
     """
     import numpy as np
     import smew
@@ -426,6 +430,12 @@ def example_run(seed=42, t_end=365, dt=1 / (24 * 6), diss_f=1.0, day1=1,
     d_in = np.array([100]) * 1e-6                       # particle diameter [m]
     psd_perc_in = np.array([1])
     SSA_in = np.nan
+    if rock:
+        d_in = np.asarray(rock.get("d_in", d_in), dtype=float)
+        psd_perc_in = np.asarray(rock.get("psd_perc_in", psd_perc_in), dtype=float)
+        SSA_in = rock.get("SSA_in", SSA_in)
+        M_rock_in = rock.get("M_rock_in", M_rock_in)
+        t_app = rock.get("t_app", t_app)
 
     keyword_wb, keyword_add = 1, 1   # dynamic moisture, replace background losses
 
@@ -459,7 +469,8 @@ def example_run(seed=42, t_end=365, dt=1 / (24 * 6), diss_f=1.0, day1=1,
         M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in,
         diss_f, dt, conv_Al, conv_mol, keyword_add, gamma_on=gamma_on,
         gamma_picard=gamma_picard, mg_phase=mg_phase, pH_method=pH_method,
-        **({} if mu_ref_CEC is None else {"mu_ref_CEC": mu_ref_CEC}))
+        **({} if mu_ref_CEC is None else {"mu_ref_CEC": mu_ref_CEC}),
+        **(bio_kw or {}))
 
     # series the notebooks plot that biogeochem_balance does not return
     extra = {"rain": rain, "s": s, "ET0": ET0, "SOC": SOC,

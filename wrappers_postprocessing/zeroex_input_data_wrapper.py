@@ -413,8 +413,17 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
              carb_scheme="legacy", sec_A_seed=None, crops=None, porosity=None,
              forcing=None, K_CEC=None, co2_air=None, keyword_add=1, Ks_mult=1.0,
              dt=None, max_substeps=None, sec_rate_mult=None, sec_si_threshold=None,
-             som_model="legacy", rothc=None):
+             som_model="legacy", rothc=None, xi_mode="linear", mix_alpha=1.0,
+             pore_model=None, roughness="b20", lambda0=None):
     """Run the full SMEW pipeline for a project data sheet.
+
+    xi_mode, mix_alpha, pore_model, roughness, lambda0 : plan item 1, passed to
+        smew.biogeochem_balance (wet surface of the rock and its roughness). The
+        defaults are bit-identical. With xi_mode="pore" and pore_model=None the pore
+        model is the Carsel & Parrish (1988) class curve of the sheet's texture,
+        smew.retention.pore_model_class(soil). With roughness="b20" and no measured
+        SSA_in the default lambda = (r / 1 A)^0.35 is used (44-220 for 10 um-1 mm),
+        which Kukla et al. (2026) show inflates the surface; a warning says so.
 
     interpolate_frozen : rewrite the 13 series listed below across frozen steps.
         True is the historical behaviour and stays the default. Pass False to
@@ -752,6 +761,16 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
 
     #print(sum(psd_perc_in))
 
+    # plan item 1: wet surface and roughness
+    if xi_mode == "pore" and pore_model is None:
+        pore_model = smew.retention.pore_model_class(data_in.soil)
+    if data_in.M_rock_in > 0 and not np.any(np.asarray(data_in.SSA_in, dtype=float) > 0) \
+            and not (roughness == "const" and lambda0 is not None):
+        warnings.warn("SSA_in (BET) is missing: the rock surface comes from the default "
+                      "roughness lambda = (r/1 A)^0.35, 44-220 at 10 um-1 mm, which Kukla et "
+                      "al. (2026) show inflates it; measure BET or pass roughness='const', "
+                      "lambda0=1-10", stacklevel=2)
+
     data = smew.biogeochem_balance(
         n, s, L, T, I, v, k_v, data_in.RAI, data_in.root_d, data_in.Zr, r_het, r_aut, D, temp_soil, 
         data_in.pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, data_in.Si_in, data_in.CaCO3_in, data_in.MgCO3_in, 
@@ -759,6 +778,8 @@ def run_SMEW(project_name, input_data, interpolate_frozen=True, seed=None,
         pH_method=pH_method, reapply=reapply, ic_al_cap=ic_al_cap, ic_al_hold=ic_al_hold,
         sec_phases=sec_phases, fe_mode=fe_mode, carb_scheme=carb_scheme, plant_f=plant_f,
         sec_A_seed=sec_A_seed, sec_rate_mult=sec_rate_mult, sec_si_threshold=sec_si_threshold,
+        xi_mode=xi_mode, mix_alpha=mix_alpha, pore_model=pore_model,
+        roughness=roughness, lambda0=lambda0,
         **({} if max_substeps is None else dict(max_substeps=int(max_substeps))),
         **co2_closure)
 

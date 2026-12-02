@@ -9,9 +9,9 @@ from dataclasses import fields, replace
 
 import numpy as np
 import smew
-from smew import activity, weathering_kinec
+from smew import activity, weathering_kinec, retention, wet_surface
 from smew.state import (SoilParams, SoilState, StepForcing,
-                        STATE_1D, STATE_MIN, STATE_PSD, STATE_SEC)
+                        STATE_1D, STATE_MIN, STATE_PSD, STATE_SEC, STATE_WET)
 from numba import njit
 from scipy.optimize import brentq, fsolve, least_squares, root
 #minimize, least_squares, newton_krylov, broyden1, root, broyden2
@@ -469,7 +469,9 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
                     ic_al_cap=None, ic_al_hold="totals",
                     sec_phases=(), sec_A_seed=None, fe_mode="tracer",
                     carb_scheme="legacy", sec_M0=None, plant_f=None,
-                    sec_rate_mult=None, sec_si_threshold=None):
+                    sec_rate_mult=None, sec_si_threshold=None,
+                    xi_mode="linear", mix_alpha=1.0, pore_model=None,
+                    roughness="b20", lambda0=None):
     """Every constant the run needs, looked up once.
 
     Previously these were ~30 locals resolved inline in the middle of
@@ -615,6 +617,36 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
     # SSA at application, so it is finalised in _initial_state.
     b = 0.35                     # [-]
     a = (1 / (2 * 1e-10)) ** b   # [1/m^b]
+    # Plan item 1: roughness="const" drops the grain-size dependence (b = 0), so lambda
+    # is one number: BET / geometric area when SSA_in is measured (the refit in
+    # _initial_state), else lambda0. Kukla et al. (2026, CarbonPlan) suggest 1-10.
+    if roughness not in ("b20", "const"):
+        raise ValueError(f"roughness must be 'b20' or 'const', got {roughness!r}")
+    if roughness == "const":
+        b = 0.0
+        a = float(lambda0) if lambda0 is not None else np.nan
+        if lambda0 is not None and not lambda0 >= 1:
+            raise ValueError(f"lambda0 is a roughness (BET / sphere area), >= 1; got {lambda0}")
+    elif lambda0 is not None:
+        raise ValueError("lambda0 is only used with roughness='const'")
+
+    # Plan item 1: wet surface of the rock (smew.wet_surface)
+    if xi_mode not in ("linear", "one", "pore"):
+        raise ValueError(f"xi_mode must be 'linear', 'one' or 'pore', got {xi_mode!r}")
+    mix_alpha = np.atleast_1d(np.asarray(mix_alpha, dtype=float))
+    if mix_alpha.size == 1:
+        mix_alpha = np.repeat(mix_alpha, n_blocks)
+    if mix_alpha.shape != (n_blocks,) or np.any(~(mix_alpha > 0)) or np.any(mix_alpha > 1):
+        raise ValueError(f"mix_alpha: one value in (0, 1] per application ({n_blocks}), "
+                         f"got {mix_alpha}")
+    pore_zeta = pore_F = None
+    if xi_mode == "pore":
+        if pore_model is None:
+            raise ValueError("xi_mode='pore' needs pore_model=(zeta, F), e.g. "
+                             "smew.retention.pore_model_class(soil)")
+        pore_zeta, pore_F = retention._check(*pore_model)
+    elif pore_model is not None:
+        raise ValueError("pore_model is only used with xi_mode='pore'")
 
     return SoilParams(
         conv_mol=conv_mol, conv_Al=conv_Al,
@@ -643,6 +675,8 @@ def _resolve_params(n, Zr, CEC_tot, k_v, RAI, root_d, K_CEC, mineral,
         sec_A_seed=A_seed, dt_run=float(dt), fe_mode=str(fe_mode),
         carb_scheme=str(carb_scheme), sec_C=sec_C, sec_M0=M0,
         sec_k_mult=k_mult, sec_si_thr=si_thr,
+        xi_mode=str(xi_mode), mix_alpha=mix_alpha, pore_zeta=pore_zeta,
+        pore_F=pore_F, roughness=str(roughness),
     )
 
 
@@ -702,6 +736,23 @@ def _fresh_block(p, M_rock, rock_f_in, d_in, psd_perc_in):
             M_rock * (1 - np.sum(rock_f)))
 
 
+def _wet(p, s, d, SSA, psd, delta_d):
+    """(wet, xi_wet, zeta_w) for this geometry at saturation s (plan item 1).
+
+    "linear": no mask (empty), the rate is scaled by s (xi_wet = s, zeta_w = 0), the
+    published SMEW. "one": every live class wet, xi = 1. "pore": smew.wet_surface.
+    """
+    if p.xi_mode == "linear":
+        return np.zeros(0), s, 0.0
+    if p.xi_mode == "one":
+        zw = np.inf
+    else:
+        zw = retention.zeta_w(s, (p.pore_zeta, p.pore_F))
+    wet = wet_surface.wet_classes(d, zw, p.mix_alpha, p.n_blocks)
+    xi = wet_surface.wet_share(SSA, psd, delta_d, wet)[0]
+    return wet, xi, zw
+
+
 def _reapply(st, p):
     """Land the second application on state `st`; returns (state, params).
 
@@ -719,8 +770,17 @@ def _reapply(st, p):
     d, delta_d, lamb, SSA, psd = (x.copy() for x in (st.d, st.delta_d, st.lamb, st.SSA, st.psd))
     d[k:], delta_d[k:], lamb[k:], SSA[k:], psd[k:] = d_b, delta_d_b, lamb_b, SSA_b, psd_b
     SA = np.sum(SSA * psd * delta_d)
+    wet, xi_wet = st.wet, st.xi_wet
+    if p.xi_mode != "linear":
+        # The new block's grains are wet or dry by the pores already full at this
+        # state's moisture. EW stays rate * xi_old * SA_new for this one step; the
+        # next step's shrinkage spreads exactly that EW over the wet classes, so
+        # the two rock accounts still agree (tests/check_psd.py).
+        wet = wet_surface.wet_classes(d, st.zeta_w, p.mix_alpha, p.n_blocks)
+        xi_wet = wet_surface.wet_share(SSA, psd, delta_d, wet)[0]
     return replace(st, M_min=M_min, M_rock=M_rock, rock_f=rock_f, d=d, delta_d=delta_d,
-                   lamb=lamb, SSA=SSA, psd=psd, SA=SA, EW=st.Wr * SA * rock_f), p
+                   lamb=lamb, SSA=SSA, psd=psd, SA=SA, EW=st.Wr * SA * rock_f,
+                   wet=wet, xi_wet=xi_wet), p
 
 
 def _validate_psd(d_in, psd_perc_in):
@@ -1170,6 +1230,11 @@ def _initial_state(p, f0, pH_in, conc_in, f_CEC_in, Si_in, CaCO3_in, MgCO3_in,
     lamb = np.zeros(nd); SSA = np.zeros(nd); psd = np.zeros(nd)
     M_rock = 0.0; SA = 0.0
     applied = None
+    # plan item 1: wet mask before there is rock (see _wet)
+    if p.xi_mode == "linear":
+        wet0, xi0, zw0 = np.zeros(0), f0.s, 0.0
+    else:
+        wet0, xi0, zw0 = np.zeros(nd), 0.0, 0.0
 
     # Silicate weathering
     if p.has_rock:
@@ -1191,6 +1256,9 @@ def _initial_state(p, f0, pH_in, conc_in, f_CEC_in, Si_in, CaCO3_in, MgCO3_in,
         if SSA_in > 0:
             a = (SSA_in * p.rho_rock * M_rock_a / 6) / np.sum(
                 d_a ** (p.b - 1) * psd_a * delta_d_a)      # [m**-b]
+        elif p.roughness == "const" and not a >= 1:
+            raise ValueError("roughness='const' without a measured SSA_in needs lambda0 "
+                             "(BET / sphere area; Kukla et al. 2026 suggest 1-10)")
 
         # surface area
         lamb_a = a * d_a ** p.b                            # [-]
@@ -1223,9 +1291,18 @@ def _initial_state(p, f0, pH_in, conc_in, f_CEC_in, Si_in, CaCO3_in, MgCO3_in,
                     p.mineral[j], a_Ca0, a_Mg0, a_K0, a_Na0, Si, a_H0, a_Al0,
                     _fe2_for_omega(p, 0.0, mu, f0.T_K), p.K_sp[j], p.conv_mol,
                     p.conv_Al)  # [-]
-                Wr[j] = f0.s * p.diss_f[j] * weathering_kinec.mineral_weathering(
-                    p.mineral[j], f0.T_K, Omega[j], a_H0, a_Al0,
-                    p.conv_mol, p.conv_Al)
+                if p.xi_mode == "linear":
+                    Wr[j] = f0.s * p.diss_f[j] * weathering_kinec.mineral_weathering(
+                        p.mineral[j], f0.T_K, Omega[j], a_H0, a_Al0,
+                        p.conv_mol, p.conv_Al)
+                else:
+                    Wr[j] = p.diss_f[j] * weathering_kinec.mineral_weathering(
+                        p.mineral[j], f0.T_K, Omega[j], a_H0, a_Al0,
+                        p.conv_mol, p.conv_Al)
+            wet0, xi0, zw0 = _wet(p, f0.s, d, SSA, psd, delta_d)
+            if p.xi_mode != "linear":
+                Wr = Wr * xi0
+            for j in range(0, p.number_min):
                 EW[j] = Wr[j] * SA * rock_f[j]             # [mol-conv/d]
 
     p = replace(p, I_Ca=I_Ca, I_Mg=I_Mg, I_K=I_K, I_Na=I_Na, I_Si=I_Si, I_An=I_An)
@@ -1266,6 +1343,7 @@ def _initial_state(p, f0, pH_in, conc_in, f_CEC_in, Si_in, CaCO3_in, MgCO3_in,
         d=d, delta_d=delta_d, lamb=lamb, SSA=SSA, psd=psd,
         clip_M_min=np.zeros(p.number_min),
         clip_psd=0.0,
+        wet=wet0, xi_wet=xi0, zeta_w=zw0,
         M_sec=M_sec, W_sec=W_sec, Omega_sec=Omega_sec,
         clip_sec=np.zeros(p.n_sec), lim_sec=lim_sec,
     )
@@ -2157,6 +2235,7 @@ def _step_once(state, params, now, prev, dt, post_application=True,
     Omega = np.zeros(p.number_min)
     Wr = np.zeros(p.number_min)
     EW = np.zeros(p.number_min)
+    wet, xi_wet, zeta_w = state.wet, state.xi_wet, state.zeta_w
 
     if p.has_rock:
         # saturation and weathering rate
@@ -2186,9 +2265,15 @@ def _step_once(state, params, now, prev, dt, post_application=True,
                 p.mineral[j], a_Ca, a_Mg, a_K, a_Na, Si, a_H, a_Al,
                 _fe2_for_omega(p, Fe, mu, now.T_K),
                 p.K_sp[j], p.conv_mol, p.conv_Al)          # [-]
-            Wr[j] = now.s * p.diss_f[j] * weathering_kinec.mineral_weathering(
-                p.mineral[j], now.T_K, Omega[j], a_H, a_Al,
-                p.conv_mol, p.conv_Al)
+            if p.xi_mode == "linear":
+                Wr[j] = now.s * p.diss_f[j] * weathering_kinec.mineral_weathering(
+                    p.mineral[j], now.T_K, Omega[j], a_H, a_Al,
+                    p.conv_mol, p.conv_Al)
+            else:
+                # rate per WET m2; scaled by xi_wet below, once the geometry is known
+                Wr[j] = p.diss_f[j] * weathering_kinec.mineral_weathering(
+                    p.mineral[j], now.T_K, Omega[j], a_H, a_Al,
+                    p.conv_mol, p.conv_Al)
 
         if post_application:
             # mineral fractions in rock
@@ -2205,9 +2290,19 @@ def _step_once(state, params, now, prev, dt, post_application=True,
             rock_f = M_min / M_rock if M_rock > 0 else np.zeros(p.number_min)
 
             # diameter variation
-            d_shrink = np.sum(state.rock_f * state.Wr * p.MM_min
-                              / p.rho_rock) * dt                   # [m]
-            d = state.d - 2 * d_shrink * state.lamb                # [m]
+            if p.xi_mode == "linear":
+                d_shrink = np.sum(state.rock_f * state.Wr * p.MM_min
+                                  / p.rho_rock) * dt               # [m]
+                d = state.d - 2 * d_shrink * state.lamb            # [m]
+            else:
+                # Plan item 1: only the classes that were wet lose mass. The retreat
+                # spreads exactly the mass EW took over the wet surface, so the
+                # stoichiometric and geometric rock accounts agree class by class
+                # (sum_k rho * lamb_k^-1 * SA_k * wet_k * dr = sum_j EW_j MM_j dt).
+                SA_wet = np.sum(state.SSA * state.psd * state.delta_d * state.wet)
+                d_shrink = (np.sum(state.EW * p.MM_min) / (p.rho_rock * SA_wet) * dt
+                            if SA_wet > 0 else 0.0)                # [m]
+                d = state.d - 2 * d_shrink * state.lamb * state.wet
             # A class whose particles have shrunk to nothing. psd_evol's
             # `if d[k]>0` guard leaves such a class at psd = 0, and that cutoff
             # is the one place the geometric account of the rock can lose mass
@@ -2237,6 +2332,11 @@ def _step_once(state, params, now, prev, dt, post_application=True,
             # written at this index, not something evolved from the last state
             (M_min, M_rock, rock_f, d, delta_d, lamb, SSA, psd, SA) = rock_now
 
+        # wet share of the surface (plan item 1), from this step's geometry
+        wet, xi_wet, zeta_w = _wet(p, now.s, d, SSA, psd, delta_d)
+        if p.xi_mode != "linear":
+            Wr = Wr * xi_wet                                       # per total m2
+
         # weathering fluxes
         EW = Wr * SA * rock_f                                      # [mol/d]
 
@@ -2256,6 +2356,7 @@ def _step_once(state, params, now, prev, dt, post_application=True,
         M_rock=M_rock, SA=SA, M_min=M_min, rock_f=rock_f,
         EW=EW, Wr=Wr, Omega=Omega,
         d=d, delta_d=delta_d, lamb=lamb, SSA=SSA, psd=psd,
+        wet=wet, xi_wet=xi_wet, zeta_w=zeta_w,
         UP_Ca=UP_Ca, UP_Mg=UP_Mg, UP_K=UP_K, UP_Si=UP_Si,
         clip_Ca=clip_Ca, clip_Mg=clip_Mg, clip_K=clip_K, clip_Na=clip_Na,
         clip_Al=clip_Al, clip_Si=clip_Si, clip_An=clip_An, clip_C=clip_C,
@@ -2626,7 +2727,7 @@ def step(state, params, now, prev, dt, post_application=True, rock_now=None,
 # The run
 # ---------------------------------------------------------------------------
 
-def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None, plant_f=None, sec_rate_mult=None, sec_si_threshold=None, D_co2=None, Z_CO2=None):
+def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None, plant_f=None, sec_rate_mult=None, sec_si_threshold=None, D_co2=None, Z_CO2=None, xi_mode="linear", mix_alpha=1.0, pore_model=None, roughness="b20", lambda0=None):
     '''Run the soil biogeochemistry over the whole forcing series.
 
     !!! Fe not modeled !!! -> set to zero to make the model run!!
@@ -2677,6 +2778,20 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
     biomass] for the active-uptake demand; a NaN entry keeps the default
     (0.1 * plant_nutr_f()). None (default) is bit-identical.
 
+    Plan item 1 (wet surface; vault note "Wet surface and water retention"):
+    `xi_mode` sets the share of the rock surface in contact with water. "linear"
+    (default, bit-identical) is the published SMEW, rate x s. "one" is every grain
+    always wet. "pore" is Anand et al. (2026, WRR, doi:10.1029/2025WR041479): a
+    class of diameter d sits in a pore alpha*d + (1-alpha)*d_max and is wet when
+    that pore is below the largest water-filled one, read from `pore_model` =
+    (zeta [m], F [-]) -- build it with smew.retention (pore_model_class(soil),
+    pore_model_vg(...), pore_model_table(...)). `mix_alpha` in (0, 1] is the mixing
+    degree, one value or one per application (reapply). Only wet classes shrink.
+    Outputs xi_wet [-], zeta_w [m] and the per-class mask `wet`.
+    `roughness` "b20" (default) keeps lambda = a d^0.35 (Beerling 2020); "const" makes
+    lambda one number: BET / sphere area when SSA_in is measured, else `lambda0`
+    (Kukla et al. 2026, CarbonPlan Modeling Bytes 02, suggest 1-10).
+
     `D_co2` [m2/d, one value per step] and `Z_CO2` [m] override the soil-CO2 closure,
     `Fs = D/Z_CO2 * (CO2_air - CO2_atm)`: the gas diffusivity (else Millington-Quirk
     from s and n, below) and the depth of the gradient (else Zr/2, capped at 0.15 m).
@@ -2699,7 +2814,9 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
                         sec_phases=sec_phases, sec_A_seed=sec_A_seed,
                         fe_mode=fe_mode, carb_scheme=carb_scheme, sec_M0=sec_M0,
                         plant_f=plant_f, sec_rate_mult=sec_rate_mult,
-                        sec_si_threshold=sec_si_threshold)
+                        sec_si_threshold=sec_si_threshold,
+                        xi_mode=xi_mode, mix_alpha=mix_alpha, pore_model=pore_model,
+                        roughness=roughness, lambda0=lambda0)
 
     # --- forcing derived from the inputs -------------------------------------
     T_K = temp_soil + 273.15
@@ -2751,6 +2868,8 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
         out[k] = np.zeros([p.n_d_cl, nt])
     for k in STATE_SEC:
         out[k] = np.zeros([p.n_sec, nt])
+    for k in STATE_WET:
+        out[k] = np.zeros([0 if p.xi_mode == "linear" else p.n_d_cl, nt])
     for k in ("UP_Ca", "UP_Mg", "UP_K", "UP_Si"):
         out[k] = np.zeros(nt)
     errors = np.zeros([16, nt])
@@ -2920,6 +3039,10 @@ def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, 
         "sec_phases": p.sec_phases, "sec_st": p.sec_st, "fe_mode": p.fe_mode,
         "sec_C": p.sec_C, "carb_scheme": p.carb_scheme,
         "M_sec": out["M_sec"], "W_sec": out["W_sec"],
+        # --- plan item 1: wet surface (outside the contract, like the S-phases) ---
+        "xi_mode": p.xi_mode, "mix_alpha": p.mix_alpha, "roughness": p.roughness,
+        "xi_wet": out["xi_wet"], "zeta_w": out["zeta_w"], "wet": out["wet"],
+        "d": out["d"], "lamb": out["lamb"],       # (n_class, nt): which grains, how rough
         "Omega_sec": out["Omega_sec"], "clip_sec": out["clip_sec"],
         "lim_sec": out["lim_sec"],
         # --- F4 activities ---

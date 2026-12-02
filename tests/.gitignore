@@ -27,3 +27,4 @@ probe_s3.py
 probe_s4.py
 check_cdr.py
 calib.py
+probe_w0_anand.py
