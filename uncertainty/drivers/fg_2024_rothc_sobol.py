@@ -35,14 +35,16 @@ from uncertainty.emulator import SobolStudy  # noqa: E402
 from uncertainty.executor import LocalExecutor  # noqa: E402
 from uncertainty.rtm_model import build_smew_model  # noqa: E402
 
-OUT = REPO / "Projects/Earthstone/runs/FG_2024/2026-12-02/rothc_sobol"
+# v2 (2026-12-02, after 8d90c0b): FG crop calendar soy + safrinha maize; som_C_input sampled
+# (added after the Morris screen, bfe8b68). v1 = rothc_sobol (soy only, input fixed at 630).
+OUT = REPO / "Projects/Earthstone/runs/FG_2024/2026-12-02/rothc_sobol_v2"
 SPACE = str(REPO / "uncertainty/spaces/smew_fg_2024_rothc.yaml")
 SAMPLED = ["diss_f_forsterite", "diss_f_glass", "Ks_mult", "ph_offset", "cec_fraction",
-           "rain_mult", "et0_mult", "co2_Cm"]
+           "rain_mult", "et0_mult", "co2_Cm", "som_C_input"]
 FIXED = dict(soil_draw=1.0, t_app=1.0, sow_shift=0.0, tsoil_off=0.0, T_v_mult=0.0,  # Morris sign
              rho_bulk=1.0, harvest_index=1.0, dT=0.0, sec_rate_carbonate=1.0,      # as 2026-11-12
              sec_si_threshold_carbonate=0.0, sec_rate_clay=0.0)
-OUTPUTS = ["RP1__net_cdr_t_ha", "run__net_cdr_t_ha", "diag_soil_co2_gs_ppm"]
+OUTPUTS = ["RP1__net_cdr_t_ha", "run__net_cdr_t_ha", "diag_soil_co2_gs_ppm", "diag_R_s_gC_m2_yr"]
 
 
 def main():
