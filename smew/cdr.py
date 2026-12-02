@@ -95,6 +95,7 @@ def build(data, eta=1.0):
     up = ledger._uptake(d, steps, lasts)
     reduced = d.get("fe_mode", "tracer") == "reduced"
     fe = 2.0 if reduced else 0.0
+    n_on = bool(d.get("n_on", False))            # item 8: mineral N
 
     drain = L[j] * 1000 * dt                     # [l per m2 per step]
     transp = T[j] * 1000 * dt
@@ -104,7 +105,10 @@ def build(data, eta=1.0):
         under "reduced" -- but leaves by drainage only, as the model's Fe
         balance has it (no transpiration term), hence `with_fe`."""
         a = 2 * d["Ca"][k] + 2 * d["Mg"][k] + d["K"][k] + d["Na"][k] - d["An"][k]
-        return a + fe * d["Fe"][k] if (reduced and with_fe) else a
+        a = a + fe * d["Fe"][k] if (reduced and with_fe) else a
+        # item 8: NO3 is a strong anion and leaves by drainage only (NH4 is held), so the
+        # cations draining with nitrate are not exported alkalinity
+        return a - d["NO3"][k] if (n_on and with_fe) else a
 
     def clip(name):
         x = d.get("clip_" + name)
@@ -148,6 +152,15 @@ def build(data, eta=1.0):
         "uptake": (2 * up[:, 0] + 2 * up[:, 1] + up[:, 2]) * dt,
     }
     SOURCES = ("silicates", "carbonates_dis", "background", "clipping")
+    if n_on:
+        # item 8: the N cycle's alkalinity, SIGNED (negative = net acid): ammonification
+        # +1, deposition NH4 +1 / NO3 -1, nitrification -2, uptake NH4 -1 / NO3 +1 per N.
+        # NO3 leaching is in "drainage". Module Eq. 2's NonCarbonicNeut is minus this.
+        a = lambda k: np.asarray(d[k], dtype=float)[i]
+        rows["nitrogen"] = ((a("N_min") + d["n_dep_NH4"] - d["n_dep_NO3"] - 2 * a("N_nit")
+                             - a("N_up_NH4") + a("N_up_NO3")) * dt
+                            + clip("NH4") - clip("NO3"))
+        SOURCES = SOURCES + ("nitrogen",)
     SINKS = ("carbonates_ppt", "secondary_other", "drainage", "transpiration", "uptake")
     delta = np.asarray(d["Alk_tot"])[i] - np.asarray(d["Alk_tot"])[j]
     resid = sum(rows[k] for k in SOURCES) - sum(rows[k] for k in SINKS) - delta

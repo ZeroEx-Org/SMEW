@@ -145,7 +145,8 @@ def crop_calendar(crops, fixed, unit, v):
     another fixed entry holding either; harvest_index = number or factor name; dry_matter
     (grain dry-matter fraction, default 0.87); T_v [d] (default 70); optional sow_factor
     (factor added to sow [d]), T_v_factor (factor multiplying T_v), units (only these Units
-    grow the crop). Full-canopy biomass k_v = yield x dry_matter / HI [g/m2]."""
+    grow the crop); N_frac, f_BNF (item 8: N per g above-ground biomass, share fixed)
+    are passed through. Full-canopy biomass k_v = yield x dry_matter / HI [g/m2]."""
     if not isinstance(crops, list):
         raise ValueError("fixed.crops must be a list of crop entries (sow, harvest, yield_kg_ha, ...)")
     out = []
@@ -161,8 +162,12 @@ def crop_calendar(crops, fixed, unit, v):
         hi = v[hi] if isinstance(hi, str) else float(hi)
         sow = float(c["sow"]) + (v[c["sow_factor"]] if c.get("sow_factor") else 0.0)
         T_v = float(c.get("T_v", 70.0)) * (v[c["T_v_factor"]] if c.get("T_v_factor") else 1.0)
-        out.append(dict(sow=sow, harvest=float(c["harvest"]),
-                        k_v=float(y) / 10.0 * float(c.get("dry_matter", 0.87)) / hi, T_v=T_v))
+        cr = dict(sow=sow, harvest=float(c["harvest"]),
+                  k_v=float(y) / 10.0 * float(c.get("dry_matter", 0.87)) / hi, T_v=T_v)
+        for k in ("N_frac", "f_BNF"):             # item 8 (run_SMEW nitrogen=)
+            if k in c:
+                cr[k] = float(c[k])
+        out.append(cr)
     if not out:
         raise ValueError(f"no crop in the calendar for Unit {unit}")
     return out
@@ -276,6 +281,8 @@ class SmewInputBuilder:
             run["sec_si_threshold"] = thr
         kw.update(run)
         kw.update(som_kwargs(sp, v))
+        if sp.spec.get("nitrogen"):              # item 8: light mineral-N budget
+            kw["nitrogen"] = dict(sp.spec["nitrogen"])
         meta = dict(unit=unit, variant=variant, control=control, pCO2_ppm=float(ppm), charge_ok=st["charge_ok"],
                     cation_over_alk=st["cation_over_alk"], pH_solution=inp["pH_in"])
         return inp, kw, meta

@@ -214,6 +214,18 @@ class SoilParams:
     # roughness "b20" (default): lambda = a d^b, b = 0.35 -- the Beerling 2020 form;
     # "const": b = 0, one lambda per run (Kukla et al. 2026, CarbonPlan Modeling Bytes 02)
     roughness: str = "b20"
+    # --- Item 8: light mineral-N budget (vault "Soil organic matter and respiration" §10)
+    # n_on False (default): no N pools, bit-identical. True: NH4 and NO3 [mol-conv/m2],
+    # held aqueous (not on the exchanger, not in the ionic strength, as the Fe tracer),
+    # entering Alk_tot as + NH4_tot - NO3_tot. Rates: see biogeochem._nitrogen_fluxes.
+    n_on: bool = False
+    n_CN: float = 30.0          # C:N of net mineralisation: N_min = r_het / n_CN
+    n_k_nit: float = 0.1        # nitrification rate at 25 degC, optimal moisture, pH [1/d]
+    n_Q10: float = 2.0          # temperature response of nitrification
+    n_dep_NH4: float = 0.0      # deposition [mol-conv/d per m2]
+    n_dep_NO3: float = 0.0
+    n_NH4_0: float = 0.0        # initial pools [mol-conv/m2]
+    n_NO3_0: float = 0.0
 
 
 @dataclass(slots=True)
@@ -249,6 +261,9 @@ class StepForcing:
     K4: float
     DIC_rain: float              # DIC of incoming rainwater [mol-conv/l]
     k_v: float                   # full-canopy biomass [g/m2]; per step for a crop calendar
+    # Item 8: mineral N taken from the soil per g of above-ground biomass grown
+    # [mol-conv N / g] = N fraction x (1 - share from fixation) / M_N. 0 = no uptake.
+    N_up_frac: float = 0.0
 
 
 # Series written once per executed timestep. Kept as module constants so the
@@ -276,6 +291,10 @@ STATE_1D = (
     # plan item 1: the wet share of the rock surface [-] and the largest water-filled
     # pore [m] (0 in xi_mode "linear", where xi_wet is just s; inf when all are full)
     "xi_wet", "zeta_w",
+    # item 8: mineral N pools [mol-conv/m2] and concentrations [mol-conv/l], zero with
+    # nitrogen off, and the fluxes of the transition into each state [mol-conv/d]
+    "NH4", "NH4_tot", "NO3", "NO3_tot",
+    "N_min", "N_nit", "N_up_NH4", "N_up_NO3", "N_leach", "clip_NH4", "clip_NO3",
 )
 STATE_MIN = ("EW", "Wr", "Omega", "M_min", "rock_f",
              "clip_M_min")                                # (n_mineral, n_steps)
@@ -370,6 +389,11 @@ class SoilState:
     xi_wet: float = 0.0
     zeta_w: float = 0.0
     wet: np.ndarray = None
+    # item 8: mineral N (all zero with nitrogen off). NH4/NO3 [mol-conv/l],
+    # *_tot [mol-conv/m2]; N_* fluxes of the transition into this state [mol-conv/d]
+    NH4: float = 0.0; NH4_tot: float = 0.0; NO3: float = 0.0; NO3_tot: float = 0.0
+    N_min: float = 0.0; N_nit: float = 0.0; N_up_NH4: float = 0.0; N_up_NO3: float = 0.0
+    N_leach: float = 0.0; clip_NH4: float = 0.0; clip_NO3: float = 0.0
 
     # -- S1: secondary minerals, one entry per phase in SoilParams.sec_phases --
     # M_sec      the solid formed so far [mol-conv per m2]

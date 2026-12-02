@@ -352,6 +352,19 @@ def build(data, water=None, oc=None):
         sinks={"drainage": drain * d["An"][j],
                "transpiration": transp * d["An"][j]})
 
+    # --- item 8: mineral nitrogen (NH4 + NO3), only when the run carried it ----
+    # Nitrification moves N between the two and is not a term here. Mineralisation
+    # and leaching are rebuilt from the outside (r_het / C:N, drainage x NO3); uptake
+    # is the model's own flux (its cap at 90 % of the pools is the model's choice).
+    if d.get("n_on", False):
+        el["N"] = _pool(
+            np.asarray(d["NH4_tot"]) + np.asarray(d["NO3_tot"]), i, j,
+            sources={"mineralisation": d["r_het"][j] / d["n_CN"] * dt,
+                     "deposition": (d["n_dep_NH4"] + d["n_dep_NO3"]) * dt * np.ones(len(i)),
+                     "clipping_retained": clipped("NH4") + clipped("NO3")},
+            sinks={"uptake": (d["N_up_NH4"][i] + d["N_up_NO3"][i]) * dt,
+                   "drainage": drain * d["NO3"][j]})
+
     # --- inorganic carbon ---------------------------------------------------
     # IC_tot is dissolved CO2 + bicarbonate + carbonate in the water, PLUS CO2
     # in the air-filled pores.
@@ -440,10 +453,14 @@ def _identities(d, i, j):
     # (2 eq per Fe); "tracer"/"oxic" and pre-S3 results carry no Fe charge.
     fe2 = d.get("fe_mode", "tracer") == "reduced"
 
+    # item 8: NH4 is a cation and NO3 a strong anion of the definition
+    n_on = bool(d.get("n_on", False))
+
     def alk_from_cations(k):
         alk = (2 * d["Mg_tot"][k] + 2 * d["Ca_tot"][k]
                + d["Na_tot"][k] + d["K_tot"][k] - d["An_tot"][k])
-        return alk + 2 * d["Fe_tot"][k] if fe2 else alk
+        alk = alk + 2 * d["Fe_tot"][k] if fe2 else alk
+        return alk + d["NH4_tot"][k] - d["NO3_tot"][k] if n_on else alk
 
     res_run = d["Alk_tot"][i] - alk_from_cations(i)
     res_ic = float(d["Alk_tot"][0] - alk_from_cations(0))
@@ -494,6 +511,21 @@ def _charge(d, i, j, min_st, EW, drain, transp, up, dt):
     net = (rows["from_minerals"] + rows["from_carbonates"] + rows["from_background"]
            - rows["lost_cations_leached"] - rows["lost_uptake_active"]
            + rows["regained_anions_leached"])
+
+    # item 8: N moves alkalinity through its pools. Per N: ammonification +1,
+    # deposition NH4 +1 / NO3 -1, nitrification -2, uptake NH4 -1 / NO3 +1, NO3
+    # leached +1 (the anion leaves; the cation charge it balanced stays)
+    if d.get("n_on", False):
+        n_rows = {
+            "N_mineralisation": d["N_min"][i] * dt,
+            "N_deposition": (d["n_dep_NH4"] - d["n_dep_NO3"]) * dt * np.ones(len(i)),
+            "N_nitrification": -2 * d["N_nit"][i] * dt,
+            "N_uptake": (d["N_up_NO3"][i] - d["N_up_NH4"][i]) * dt,
+            "N_nitrate_leached": d["N_leach"][i] * dt,
+            "N_clipping": (np.asarray(d["clip_NH4"])[i] - np.asarray(d["clip_NO3"])[i]),
+        }
+        rows.update(n_rows)
+        net = net + sum(n_rows.values())
 
     out = {"rows": {k: float(np.sum(v)) for k, v in rows.items()},
            "delta_alkalinity": float(np.sum(delta)),
