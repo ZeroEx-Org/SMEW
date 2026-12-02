@@ -110,7 +110,11 @@ fixed:
     value:
       - {name: soybean, sow: 288.5, sow_factor: sow_shift, harvest: 39.0,
          yield_kg_ha: soy_yield_kg_ha, harvest_index: harvest_index, dry_matter: 0.87,
-         T_v: 70.0, T_v_factor: T_v_mult}
+         T_v: 70.0, T_v_factor: T_v_mult,
+         # item 8 (used only with a nitrogen block): N in above-ground biomass ~0.034 g/g
+         # (grain ~6 % N + stover ~1 %, at k_v from yield/HI; ASSUMPTION), BNF share 0.6
+         # (Salvagiotti et al. 2008 doi:10.1016/j.fcr.2008.03.001: BNF 50-60 % of N demand)
+         N_frac: 0.034, f_BNF: 0.6}
       # ASSUMPTIONS (2026-12-02): sowing 15 Feb (DOY 46; report gives the month only);
       # canopy ends at physiological maturity ~125 d after sowing (early hybrid P3898; DOY 171),
       # the grain dries in the field until the late-July harvest; HI 0.5; T_v 70 d as soy.
@@ -118,6 +122,7 @@ fixed:
       # exports the biomass at harvest, which a straw crop does not.
       - {name: maize_safrinha, sow: 46.0, harvest: 171.0, harvest_index: 0.5, dry_matter: 0.87,
          T_v: 70.0, units: [FG-TU-T, FG-TAR1-T, FG-T14U-T, FG-T15U-T],
+         N_frac: 0.010, f_BNF: 0.0,   # item 8: grain ~1.3 % + stover ~0.7 % N (ASSUMPTION)
          yield_kg_ha: {FG-TU-T: 9198, FG-TAR1-T: 7002, FG-T14U-T: 9000, FG-T15U-T: 8502}}
   soy_yield_kg_ha: {source: "Goldschmidt deck slide 15, control bars",
                     value: {FG-TU-T: 4450, FG-TAR1-T: 4620, FG-TAR2-T: 4570, FG-TMR-T: 5000,

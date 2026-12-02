@@ -54,8 +54,9 @@ class RunResult:
             for _, w in self.net.iterrows():
                 for k in ("net_cdr_t_ha", "Export", "Weathering", "BiomassLoss", "NetNewCarbonate",
                           "NetNewSilicate", "NetSorption", "net_cdr_Ca_t_ha", "net_cdr_Mg_t_ha",
-                          "net_cdr_K_t_ha", "net_cdr_Na_t_ha"):
-                    r[f"{w['window']}__{k}"] = float(w[k])
+                          "net_cdr_K_t_ha", "net_cdr_Na_t_ha", "NonCarbonicNeut"):
+                    if k in w:                   # NonCarbonicNeut: absent in older tables
+                        r[f"{w['window']}__{k}"] = float(w[k])
         if self.targets is not None:
             for _, t in self.targets.iterrows():
                 tag = f"tgt_{t['kind']}_{pd.Timestamp(t['date']).date()}"

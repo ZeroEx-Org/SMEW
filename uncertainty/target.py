@@ -19,7 +19,11 @@ asks; every term is in eq per m2 = mol CO2 per m2 at 1 CO2 per equivalent):
     NetNewCarbonate   carbonates_ppt - carbonates_dis
     NetNewSilicate    secondary_other      cations into non-carbonate secondary phases
     NetSorption       delta exchanger      (negative = net release from the exchanger)
-    NonCarbonicNeut   0                    NOT represented in SMEW (Stage 0 item; nitrification)
+    NonCarbonicNeut   -nitrogen            item 8 (nitrogen=): the N cycle's net acid (nitrification
+                                           -2, ammonification +1, uptake NH4 -1 / NO3 +1,
+                                           deposition); 0 without the N budget. NO3-paired
+                                           cations draining are not Export (decision 2026-12-02:
+                                           the NO3 stays in the subsoil)
     closure terms     background, clipping, delta aqueous (alkalinity still in the soil water)
     Export            drainage             alkalinity crossing the NFZ base
 
@@ -84,6 +88,8 @@ def eq2(data, start_date, windows=None):
     drain_l = np.asarray(d["L"])[lasts] * 1000 * d["dt"]
     by_cat = {x: drain_l * CHARGE[x] * np.asarray(d[x])[lasts] / cm for x in CATIONS}
     by_cat["An"] = -drain_l * np.asarray(d["An"])[lasts] / cm
+    if d.get("n_on", False):
+        by_cat["NO3"] = -drain_l * np.asarray(d["NO3"])[lasts] / cm
     n_days = float(t[-1] + d["dt"])
     rows = []
     for lab, a, b in _windows(start_date, n_days, windows):
@@ -95,7 +101,7 @@ def eq2(data, start_date, windows=None):
                  NetNewCarbonate=s["carbonates_ppt"] - s["carbonates_dis"],
                  NetNewSilicate=s["secondary_other"],
                  NetSorption=float(np.sum(d_ex[m])),
-                 NonCarbonicNeut=0.0,
+                 NonCarbonicNeut=-s.get("nitrogen", 0.0),
                  Background=s["background"], Clipping=s["clipping"],
                  NetAqueousStorage=float(np.sum(d_aq[m])),
                  Export=s["drainage"],
@@ -128,6 +134,8 @@ def net_cdr(treated, control, start_date, windows=None, eta_river_ocean=1.0):
     out = a[["day0", "day1"]].copy()
     for k in TERMS:
         out[k] = a[k] - b[k]
+    if "Export_NO3" in a and "Export_NO3" in b:          # item 8, with the N budget on
+        out["Export_NO3"] = a["Export_NO3"] - b["Export_NO3"]
     out["net_export_mol_m2"] = out["Export"]
     out["eta_river_ocean"] = eta_river_ocean
     out["net_cdr_t_ha"] = out["Export"] * eta_river_ocean * T_CO2_HA_PER_MOL_M2

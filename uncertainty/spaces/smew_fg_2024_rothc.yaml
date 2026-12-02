@@ -24,6 +24,18 @@ som:
       # b_min 0.2 (moisture floor) is smew.rothc's default since 2026-12-01 (NEON LAJA, vault §8.2 pt 12)
       below_frac: 0.2          # ASSUMPTION: production below 30 cm = 20 % of 0-30 cm (0-30 % tested, §8.2)
 
+# item 8: light mineral-N budget (vault "Soil organic matter and respiration" §10). No
+# fertiliser here: amendments/fertiliser come later as mineral inputs (2026-12-02).
+nitrogen:
+  CN: 45.0               # C:N of net mineralisation = plant-input C:N at equilibrium. CALIBRATED
+                         # (2026-12-02) to NO3 leaching at 0.3 m under maize-soy on a Cerrado
+                         # Oxisol, ~23 kg N/ha/yr (Wilcke & Lilienfein 2005 doi:10.2136/sssaj2004.0350):
+                         # T14U gives 27 at CN 45, 46 at CN 30; maize straw is 51 (Cavalli et al.
+                         # 2018 doi:10.5039/agraria.v13i2a5527)
+  k_nit: 0.1             # [1/d] at 25 degC; DayCent maximum 0.15 (manual §3.5.1) - ASSUMPTION
+  dep_NH4_kgha_yr: 2.5   # Markewitz et al. 2006 doi:10.1002/hyp.6219 (Brasilia, bulk)
+  dep_NO3_kgha_yr: 1.6
+
 factors:
   porewater_draw: null       # dropped: no porewater in the initial state
   co2_Cm:           {category: S, scope: G, dist: uniform, lo: 0.3, hi: 1.0,
