@@ -2505,6 +2505,9 @@ CLIP_REL = 1e-12
 MAX_SUBSTEPS = 32       # 2, 4, 8, 16, 32; beyond this, accept the clip
 
 
+_ARITH_ERRORS = (ZeroDivisionError, FloatingPointError, OverflowError)
+
+
 def _unconverged_msg(diag, dt, extra=""):
     """Say which equation failed and by how much, not just that something did.
 
@@ -2604,7 +2607,16 @@ def step(state, params, now, prev, dt, post_application=True, rock_now=None,
 
     Returns (new_state, diagnostics).
     """
-    new, diag = _step_once(state, params, now, prev, dt, post_application, rock_now)
+    # An arithmetic error inside the solve (a pool driven to zero by an explicit
+    # rate that overshoots within one step -- plan item 1: fine powder that stays
+    # wet in a nearly dry layer) is a solve that did not converge: it goes down
+    # the same sub-stepping ladder instead of escaping it. Never raised on the
+    # benchmark cases, so they are bit-identical.
+    crashed = None
+    try:
+        new, diag = _step_once(state, params, now, prev, dt, post_application, rock_now)
+    except _ARITH_ERRORS as e:
+        new, diag, crashed = None, {"unconverged": True, "significant": False}, e
 
     # --- F4.7: optionally iterate gamma to self-consistency ------------------
     #
@@ -2648,6 +2660,8 @@ def step(state, params, now, prev, dt, post_application=True, rock_now=None,
             new, diag = cand, cdiag
 
     if (not diag["significant"] and not diag["unconverged"]) or max_substeps <= 1:
+        if crashed is not None:
+            raise ValueError(f"step failed with {crashed!r} (dt = {dt:.3g} d)") from crashed
         if diag["unconverged"]:
             raise ValueError(_unconverged_msg(diag, dt))
         return new, diag
@@ -2671,8 +2685,12 @@ def step(state, params, now, prev, dt, post_application=True, rock_now=None,
             sub_now = _lerp_forcing(prev, now, (m + 1) / n)
             # the interval's infiltration is shared out, not repeated
             sub_now = replace(sub_now, I=now.I / n)
-            st, d = _step_once(st, params, sub_now, sub_prev, dt / n,
-                               post_application, rock_now)
+            try:
+                st, d = _step_once(st, params, sub_now, sub_prev, dt / n,
+                                   post_application, rock_now)
+            except _ARITH_ERRORS:
+                ok = False
+                break
             acc = d if acc is None else {
                 "up_act": acc["up_act"],          # the first sub-step's, see below
                 "errors": d["errors"],
@@ -2698,7 +2716,8 @@ def step(state, params, now, prev, dt, post_application=True, rock_now=None,
                 break
         if ok:
             st.n_substeps = float(n)
-            st.dt_max = new.dt_max
+            if new is not None:
+                st.dt_max = new.dt_max
             acc["substeps"] = n
             # An interval that only converged because it was sub-divided is
             # rung 4, however easily each sub-step then went. Reporting the
@@ -2716,6 +2735,9 @@ def step(state, params, now, prev, dt, post_application=True, rock_now=None,
     # not a solution to anything -- so this raises. TC_SMEW prints and carries
     # on at the end of its ladder, which is worse than raising, because it
     # produces output that looks like a result.
+    if crashed is not None:
+        raise ValueError(f"step failed with {crashed!r} (dt = {dt:.3g} d), and sub-dividing "
+                         f"it into {max_substeps} did not help") from crashed
     if diag["unconverged"]:
         raise ValueError(_unconverged_msg(
             diag, dt, ", and sub-dividing it into %d did not help"
