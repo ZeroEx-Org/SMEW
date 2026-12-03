@@ -11,12 +11,14 @@ in the upper soil layer. It was developed by Matteo Bertagni and co-authors. Thi
 ZeroEx's additions/edits to the model. It contains the original code extended with opt-in modules, the original and
 re-run model–experiment notebooks, input templates for field sites, and the full model guide.
 
+This edition builds on the published SMEW model (v1.2.0); it was tested on 2026-12-03 against the published benchmark experiments (see `Examples_Experiments/`).
+
 Original repository: [https://github.com/MatteoBertagni/SMEW](https://github.com/MatteoBertagni/SMEW)
 
 ## Install
 
 ```bash
-git clone -b Zeroex_v1_release <repo-url> SMEW
+git clone -b Zeroex_v1_release https://github.com/ZeroEx-Org/SMEW.git SMEW
 cd SMEW
 python -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt

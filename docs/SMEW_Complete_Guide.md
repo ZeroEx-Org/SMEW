@@ -3,7 +3,7 @@
 ### What the model does, why the chemistry is written the way it is, and how to go from a lab report to a CO₂ removal number
 
 **Model:** SMEW (Soil Model for Enhanced Weathering) · Bertagni et al. (2025), *JAMES* · [doi:10.1029/2024MS004224](https://doi.org/10.1029/2024MS004224)
-**This edition:** release `Zeroex_v1_release` (ZeroEx v1), built from branch `zeroex_dev` on 2026-12-03. 
+**This edition:** release `Zeroex_v1_release` (ZeroEx v1), which was tested on 2026-12-03. 
 
 > [!NOTE]
 > ✅ = reproduced by running the code for this guide. Everything else was read from the source, not executed. Items in §13 marked *by reading* are suspected problems that still need a test.
@@ -90,7 +90,7 @@ SMEW is a **depth-averaged, dynamic** model of the topsoil:
 
 What has changed since the initial version:
 
-- The core was rebuilt (**Foundations**): explicit state objects, a pure `step()`, an 8-unknown solver with analytic Jacobian and fallback ladder, activity coefficients, a mass-balance ledger and a regression suite (the suite stays on the development branch).
+- The core was rebuilt (**Foundations**): explicit state objects, a pure `step()`, an 8-unknown solver with analytic Jacobian and fallback ladder, activity coefficients, a mass-balance ledger and a regression suite, against which this release was tested.
 - **Secondary minerals** exist (Al, Si, Fe phases and carbonates), all opt-in.
 - **Iron** is tracked (three modes).
 - **CDR is computed by the package** (`smew.cdr`), no longer by hand.
@@ -107,7 +107,7 @@ What has changed since the initial version:
 ## 2. Install, run, test
 
 ```bash
-git clone -b Zeroex_v1_release <repo-url> SMEW && cd SMEW
+git clone -b Zeroex_v1_release https://github.com/ZeroEx-Org/SMEW.git SMEW && cd SMEW
 python -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m pip install -e .
@@ -217,7 +217,7 @@ The van Genuchten option did not fit the Amann leachate better than Laio (RMSE 0
 **RothC (opt-in, item 7).** `rothc(SOC_in, clay, temp_soil, s, v, k_v, Zr, soil, dt, conv_mol, *, C_input=None, IOM=None, b_min=0.2, temp_fn="rothc", diffusivity="MQ1961", Cm=2.1, co2_profile=None, ...)` → `SOC, r_het, r_aut, D, info`
 
 - Five pools (DPM, RPM, BIO, HUM, IOM) decay at RothC-26.3 rates scaled by temperature `a(T)`, moisture (floored at `b_min`) and crop cover. Clay sets how much decay is respired versus kept.
-- **Start:** pools in equilibrium with measured SOC. `C_input` [gC/m²/yr] given → `IOM="fit"` makes input and SOC agree; `C_input=None` → inverse mode, the input that holds SOC steady.
+- **Start:** pools in equilibrium with measured SOC. `C_input` [gC/m²/yr] given → `IOM="fit"` makes input and SOC agree; `C_input=None` → inverse mode, the input that holds SOC steady. The bare `smew.rothc` defaults to inverse mode; only the wrapper's `run_SMEW` adds the soybean + maize placeholder input by default (§4.11).
 - **Soil CO₂ is now predicted**, not fitted: production ÷ diffusivity. `diffusivity` ∈ `D_MODELS` = `MQ1961` (default), `SWLR` (Moldrup 2013, structure factor `Cm`), `WLR_Marshall`, `Penman1940`. `co2_profile` places production in depth (SOC e-folding, root β, share below `Zr`) and returns the closure depth `info["Z_CO2"]`.
 - `info` carries pools, per-step input, R_h/R_a/R_s per year and the input used. `brook_pco2(aet_mm)` and `pco2_vs_brook` compare the result with Brook et al. (1983).
 
@@ -358,7 +358,7 @@ Internal functions, by role:
 | `co2_air` | None | Target soil-air CO₂ (default 10× atmosphere) |
 | `keyword_add`, `Ks_mult`, `dt`, `max_substeps` | 1, 1.0, 10 min, 32 | As in the core |
 | `sec_phases`, `fe_mode`, `carb_scheme`, `sec_A_seed`, `sec_rate_mult`, `sec_si_threshold` | off | Passed to the core |
-| `som_model`, `rothc` | `"legacy"`, None | `"rothc"` runs `smew.rothc` (needs a `clay` row or `rothc={"clay": …}`); `rothc={...}` passes its keywords. Default `IOM="fit"` with the soybean + maize input (630 gC/m²/yr), falling back to inverse mode. Prints soil CO₂ vs Brook |
+| `som_model`, `rothc` | `"legacy"`, None | `"rothc"` runs `smew.rothc` (needs a `clay` row or `rothc={"clay": …}`); `rothc={...}` passes its keywords. Default `IOM="fit"` with a soybean + maize plant C input (630 gC/m²/yr, `smew.C_INPUT_SOY_MAIZE`), falling back to inverse mode. This input is a literature placeholder, not a site value: replace it with `rothc={"C_input": <site value>}`, or turn it off with `rothc={"IOM": None}` (inverse mode, the input that holds the measured SOC steady). Prints soil CO₂ vs Brook |
 | `K_CEC={"method": "charge_balance", ...}` | – | RothC path without porewater: `K_CEC_charge_balance` |
 | `wrc`, `vg_params`, `wrc_psi` | `"laio"` | Water balance on the van Genuchten curve |
 | `xi_mode`, `mix_alpha`, `mix_form`, `pore_model`, `roughness`, `lambda0` | legacy | Wet surface; with `"pore"` and no `pore_model` the texture's van Genuchten curve is used |
@@ -779,4 +779,4 @@ from smew import cdr; c = cdr.build(data)
 - Kukla, T. et al. (2026) CarbonPlan Modeling Bytes 02 — roughness.
 - Isometric, *Model and Measurement Based Quantification of Enhanced Weathering*, Module v1.0, and *Enhanced Weathering in Agriculture* v1.3.
 
-*Release edition of the SMEW Complete Guide, generated 2026-12-03 for `Zeroex_v1_release`; content checked against `zeroex_dev` @ `2e1feca`.*
+*Release edition of the SMEW Complete Guide, generated 2026-12-03 for `Zeroex_v1_release`; content was tested against the code of this release.*
