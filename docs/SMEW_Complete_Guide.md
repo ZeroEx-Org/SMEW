@@ -113,7 +113,7 @@ python -m venv .venv
 .venv/bin/python -m pip install -e .
 ```
 
-- **Smoke test:** `Examples_Experiments/Example.ipynb`, or `smew.harness.example_run()` for the same pipeline without a notebook.
+- **Smoke test:** `Examples_v_release/Example.ipynb`, or `smew.harness.example_run()` for the same pipeline without a notebook.
 - **Runtime** ✅: about 6 s per simulated year at 10-minute steps with defaults (two 5-year runs took 57 s). With nine secondary phases on, a treated + control pair of 2 years takes 70–130 s.
 
 ## 3. The mental model

@@ -11,7 +11,7 @@ in the upper soil layer. It was developed by Matteo Bertagni and co-authors. Thi
 ZeroEx's additions/edits to the model. It contains the original code extended with opt-in modules, the original and
 re-run model–experiment notebooks, input templates for field sites, and the full model guide.
 
-This edition builds on the published SMEW model (v1.2.0); it was tested on 2026-12-03 against the published benchmark experiments (see `Examples_Experiments/`).
+This edition builds on the published SMEW model (v1.2.0); it was tested on 2026-12-03 against the published benchmark experiments (see `Examples_v_release/`).
 
 Original repository: [https://github.com/MatteoBertagni/SMEW](https://github.com/MatteoBertagni/SMEW)
 
@@ -31,9 +31,9 @@ Python ≥ 3.10. The notebooks add the repository root to `sys.path`, so they al
 
 - `smew/`: the Python package of the SMEW numerical model (see `docs/` for every module).
 - `pyeto/`: Python code to estimate potential evapotranspiration (Mark Richards, https://pyeto.readthedocs.io/en/latest/index.html).
-- `Exp_Data/`: experimental data from the published studies, digitized with WebPlotDigitizer (https://automeris.io/).
+- `Examples_original_data/`: experimental data from the published studies, digitized with WebPlotDigitizer (https://automeris.io/).
 - `Examples_original/`: the five notebooks of the published model, with the outputs of the original SMEW code (as on `main`).
-- `Examples_Experiments/`: the same five notebooks run with the SMEW code of this release:
+- `Examples_v_release/`: the same five notebooks run with the SMEW code of this release:
   - `Example`: an example simulation of an EW application
   - `Vials_Dietzen`: model–experiment comparison with Dietzen et al. (2018)
   - `Bottles_tePas`: model–experiment comparison with te Pas et al. (2023)
@@ -56,7 +56,7 @@ Python ≥ 3.10. The notebooks add the repository root to `sys.path`, so they al
 
 ## Quick start
 
-1. Run `Examples_Experiments/Example.ipynb` to check the installation.
+1. Run `Examples_v_release/Example.ipynb` to check the installation.
 2. Copy a template from `Templates/`, fill in your site, and run it with `Templates/Run_SMEW_template.ipynb`.
 3. Read `docs/SMEW_Complete_Guide.md` for what each input and switch does.
 
@@ -64,7 +64,7 @@ Python ≥ 3.10. The notebooks add the repository root to `sys.path`, so they al
 
 The new modules are **opt-in** (off by default). Some corrections to the core, such as temperature-dependent constants
 and the rainfall season, do change results with respect to `main`. Compare `Examples_original/` with
-`Examples_Experiments/` to see by how much.
+`Examples_v_release/` to see by how much.
 
 - **Rebuilt numerical core.** The model state, parameters and forcing are explicit objects, and each time step is a
   pure `step()` function. The chemistry is solved for 8 log-unknowns with an analytic Jacobian and a fallback ladder
