@@ -3,7 +3,7 @@
 ### What the model does, why the chemistry is written the way it is, and how to go from a lab report to a CO₂ removal number
 
 **Model:** SMEW (Soil Model for Enhanced Weathering) · Bertagni et al. (2025), *JAMES* · [doi:10.1029/2024MS004224](https://doi.org/10.1029/2024MS004224)
-**This edition:** release `Zeroex_v1_release` (ZeroEx v1), built from branch `zeroex_dev` on 2026-12-03. Sections on the Monte Carlo package, the development queue, repository housekeeping and the cheat sheet are left out, because that material is not part of this release. Numbering of the remaining sections is kept.
+**This edition:** release `Zeroex_v1_release` (ZeroEx v1), built from branch `zeroex_dev` on 2026-12-03. 
 
 > [!NOTE]
 > ✅ = reproduced by running the code for this guide. Everything else was read from the source, not executed. Items in §13 marked *by reading* are suspected problems that still need a test.
@@ -88,16 +88,16 @@ SMEW is a **depth-averaged, dynamic** model of the topsoil:
 | A general speciation code (fixed species list; no S or P chemistry, N only as an optional NH₄/NO₃ budget; no ion pairs) | PHREEQC |
 | A catchment model (1 m² of topsoil; nothing below `Zr`) | River/ocean loss modules |
 
-What has changed since the August guide, in one list:
+What has changed since the initial version:
 
 - The core was rebuilt (**Foundations**): explicit state objects, a pure `step()`, an 8-unknown solver with analytic Jacobian and fallback ladder, activity coefficients, a mass-balance ledger and a regression suite (the suite stays on the development branch).
 - **Secondary minerals** exist (Al, Si, Fe phases and carbonates), all opt-in.
 - **Iron** is tracked (three modes).
 - **CDR is computed by the package** (`smew.cdr`), no longer by hand.
 - **Field workflow**: observed weather, crop calendars, measured porosity, exchange constants calibrated on site porewater, a second rock application.
-- **Soil CO₂ can be predicted** (Dec 2026): RothC pools + a soil-CO₂ closure, started from soil data only (no porewater).
+- **Soil CO₂ can be computed**: RothC pools + a soil-CO₂ closure, started from soil data only (no porewater).
 - **N budget**: NH₄/NO₃ with nitrification acidity in the alkalinity and CDR terms.
-- **Wet surface, retention curve, porosity**: pore-based ξ with mixing α, a van Genuchten water balance, soil–rock porosity. Built and tested, kept off (they did not reduce the need for `diss_f`).
+- **Wet surface, retention curve, porosity**: pore-based ξ with mixing α, a van Genuchten water balance, soil–rock porosity. Built and tested, kept off (they did not reduce the need for `diss_f`). Implemented based on the idea of Anand, S. K., Bertagni, M., Aburto, F., & Calabrese, S. (2026). Soil structure and mixing controls on water-rock contact: Implications for Enhanced weathering. Water Resources Research, 62, e2025WR041479. https://doi.org/10.1029/2025WR041479
 - `biogeochem2psd.py` was deleted; the frozen-Al Ω bug and the wrapper's forced `v_in = 0` are fixed.
 
 **Every new feature defaults to off**, and with defaults the published benchmark results are reproduced bit for bit.
