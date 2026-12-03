@@ -4,11 +4,11 @@
   <img src="images/zeroex_logo.png" alt="ZeroEx logo" height="220">
 </p>
 
-# Soil Model for Enhanced Weathering (SMEW) — ZeroEx v1 release
+# Soil Model for Enhanced Weathering (SMEW) — ZeroEx v1 edition
 
 SMEW is a dynamic, depth-averaged ecohydrological and biogeochemical model of enhanced rock weathering (ERW)
 in the upper soil layer. It was developed by Matteo Bertagni and co-authors. This branch (`Zeroex_v1_release`) is
-ZeroEx's release of the model. It contains the original code extended with opt-in modules, the original and
+ZeroEx's additions/edits to the model. It contains the original code extended with opt-in modules, the original and
 re-run model–experiment notebooks, input templates for field sites, and the full model guide.
 
 Original repository: [https://github.com/MatteoBertagni/SMEW](https://github.com/MatteoBertagni/SMEW)
@@ -29,7 +29,7 @@ Python ≥ 3.10. The notebooks add the repository root to `sys.path`, so they al
 
 - `smew/`: the Python package of the SMEW numerical model (see `docs/` for every module).
 - `pyeto/`: Python code to estimate potential evapotranspiration (Mark Richards, https://pyeto.readthedocs.io/en/latest/index.html).
-- `Exp_Data/`: experimental data from the published studies, digitized with WebPlotDigitizer (https://apps.automeris.io/wpd/).
+- `Exp_Data/`: experimental data from the published studies, digitized with WebPlotDigitizer (https://automeris.io/).
 - `Examples_original/`: the five notebooks of the published model, with the outputs of the original SMEW code (as on `main`).
 - `Examples_Experiments/`: the same five notebooks run with the SMEW code of this release:
   - `Example`: an example simulation of an EW application
@@ -83,6 +83,9 @@ and the rainfall season, do change results with respect to `main`. Compare `Exam
   a second rock application, and exchange constants from the soil charge balance (`K_CEC_charge_balance`).
 - **Fixes.** Among others, the seasonal rainfall now follows the start month of the run, and the unused
   `biogeochem2psd.py` was removed.
+
+>
+>There are several assumptions and caveats still within the model and the changes included – See the documentation `SMEW_Complete_Guide.md` for more details.
 
 ## License
 
