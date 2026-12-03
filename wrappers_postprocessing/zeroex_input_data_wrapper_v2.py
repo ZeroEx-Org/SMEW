@@ -5,9 +5,10 @@ SMEW for several values of the feedstock inputs -- typically the application
 rate `M_rock_in` [g/m2] and the specific surface area `SSA_in` [m2/g] -- and
 keep one output_data dict per run.
 
-The single-run functions (read_input_data, run_SMEW, create_plots) are reused
-from V1 unchanged, so a batch run with the sheet's own values is the same run
-V1 makes.
+The single-run functions (read_input_data, run_SMEW) are reused from V1
+unchanged, so a batch run with the sheet's own values is the same run V1
+makes. create_plots is V1's figure set with one change: panel (h) stacks the
+rock mass per mineral (plus the inert rest) instead of one total-mass line.
 
     import zeroex_input_data_wrapper_v2 as wp2
 
@@ -55,7 +56,94 @@ except ImportError:
 # re-exported so a notebook only needs to import V2
 read_input_data = wp.read_input_data
 run_SMEW = wp.run_SMEW
-create_plots = wp.create_plots
+
+
+def _plot_rock_mass_stacked(ax, model_results):
+    """Panel (h) for V2: stacked rock mass per mineral, % of the applied mass.
+
+    Replaces V1's single total-mass line. Each band is one mineral (`M_min`),
+    with the inert, non-dissolving rest (1 - sum(rock_f_in)) hatched on top, so
+    the shrinking total shows which mineral is weathering; the legend gives the
+    initial share of each. Mineral colors follow the slot order of the
+    weathering-rate and Omega panels, so one mineral keeps one color across
+    (f), (g) and (h).
+
+    Normalised by the first applied step: with interpolate_frozen=False, or an
+    application after the first step (t_app > dt), M_rock[0] is 0. `M_min` is
+    never frozen-interpolated by run_SMEW, so it holds zeros at frozen steps
+    (and M_rock does too with interpolate_frozen=False); those steps are
+    filled here by interpolation, the same way run_SMEW fills M_rock.
+    """
+    t = np.asarray(model_results['t'], dtype=float)
+    M_rock = np.asarray(model_results['M_rock'], dtype=float)
+    M_min = model_results.get('M_min')
+    mineral = list(model_results.get('mineral', []))
+
+    if M_min is None or len(mineral) == 0:
+        # results without M_min: fall back to V1's total-mass line
+        return wp._plot_rock_mass(ax, model_results)
+
+    M_min = np.atleast_2d(np.asarray(M_min, dtype=float))
+    # valid = applied and unfrozen: the minerals carry mass and M_rock is a raw value
+    valid = (M_min.sum(axis=0) > 0) & (M_rock > 0)
+    if valid.any():
+        v = np.flatnonzero(valid)
+        i0 = v[0]
+        idx = np.arange(i0, len(t))
+        M_min_f = np.array([np.interp(idx, v, M_min[j, v]) for j in range(len(mineral))])
+        M_iner = np.interp(idx, v, np.maximum(M_rock[v] - M_min[:, v].sum(axis=0), 0.0))
+        M0 = M_rock[i0]
+        init_pct = M_min[:, i0] / M0 * 100
+        iner_pct = M_iner[0] / M0 * 100
+
+        tt = t[idx]
+        cumulative = np.zeros(len(idx))
+        for j, name in enumerate(mineral):
+            color = wp.PALETTE[j % len(wp.PALETTE)]
+            y = M_min_f[j] / M0 * 100
+            ax.fill_between(tt, cumulative, cumulative + y, color=color, alpha=0.55,
+                            linewidth=0, label=f'{name} ({init_pct[j]:.1f}%)')
+            ax.plot(tt, cumulative + y, color=color, linewidth=wp.LW_EDGE)
+            cumulative = cumulative + y
+        if iner_pct > 0.05:
+            y = M_iner / M0 * 100
+            ax.fill_between(tt, cumulative, cumulative + y, facecolor='none',
+                            edgecolor=wp.INK_MUTED, hatch='////', linewidth=0,
+                            label=f'inert ({iner_pct:.1f}%)')
+            cumulative = cumulative + y
+        # total rock mass as the outline of the stack
+        ax.plot(tt, cumulative, color=wp.INK, linewidth=wp.LW_MAIN)
+        ax.set_xlim(t[0], t[-1])
+        ax.set_ylim(0, max(100.0, float(cumulative.max())) * 1.02)
+
+    ax.set_ylabel('Rock mass (% of applied)')
+    ax.set_xlabel(wp.XLABEL)
+    wp._style_axis(ax)
+    handles = ax.get_legend_handles_labels()[0]
+    if handles:
+        # the bracketed % in each label is the share at application, not the
+        # current one -- the legend title says so
+        leg = wp._add_legend(ax, ncol=min(len(handles), 3),
+                             title='Initial composition, % of applied rock mass',
+                             title_fontsize=8, alignment='right')
+        leg.get_title().set_color(wp.INK_SECONDARY)
+        return leg
+
+
+def create_plots(project_name, model_results, value_col=None, out_dir=None, title_suffix=None):
+    """V1's create_plots with the stacked per-mineral rock-mass panel (h).
+
+    Same arguments and figure set as V1. V1's panel function is swapped for
+    the duration of the call only, so V1 used directly in the same kernel
+    keeps its single-line panel.
+    """
+    original = wp._plot_rock_mass
+    wp._plot_rock_mass = _plot_rock_mass_stacked
+    try:
+        return wp.create_plots(project_name, model_results, value_col=value_col,
+                               out_dir=out_dir, title_suffix=title_suffix)
+    finally:
+        wp._plot_rock_mass = original
 
 # Inputs the batch is designed around. Other scalar sheet inputs can also be
 # varied (e.g. t_app, diss_f, n_years), but these two are validated.
@@ -193,7 +281,7 @@ def _run_one(project_name, input_data, run_id, overrides, seed, run_kwargs,
                     'zeroex_input_data_wrapper is a stale import (create_plots has '
                     'no out_dir). Restart the kernel, or importlib.reload() V1 '
                     'and then V2.')
-            wp.create_plots(project_name, data, out_dir=run_dir, title_suffix=label)
+            create_plots(project_name, data, out_dir=run_dir, title_suffix=label)
     return run_id, summary, data
 
 
