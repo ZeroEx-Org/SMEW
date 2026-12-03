@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 """Serialise a SMEW run to .npz at a chosen output resolution, and compare runs.
 
-biogeochem_balance returns ~192 names via locals(); 76 of them are read by the
-notebooks, the wrapper or smew.ledger. This module pins that subset (CONTRACT),
+biogeochem_balance once returned ~192 names via locals(); the ones read by the
+notebooks, the wrapper or smew.ledger (76 at F0, 107 now with the optional
+modules' keys) form the contract. This module pins that subset (CONTRACT),
 thins the time series among them, and writes the result to a compressed .npz.
 
 Why thin at all: a 1-year run at dt = 10 min is 52560 steps = 13.5 MB of float64
@@ -28,8 +29,8 @@ import numpy as np
 # ---------------------------------------------------------------------------
 # The output contract
 # ---------------------------------------------------------------------------
-# What biogeochem_balance must return. It currently returns ~192 names via
-# locals(); these 76 are the ones something actually reads. F1 replaces that
+# What biogeochem_balance must return. Before F1 it returned ~192 names via
+# locals(); these (76 at F0, 107 now) are the ones something actually reads. F1 replaced that
 # locals() dump with an explicit dict built from exactly this list, so anything
 # missing here is a name F1 would silently drop.
 #

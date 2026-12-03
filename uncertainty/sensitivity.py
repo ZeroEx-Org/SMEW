@@ -11,7 +11,7 @@ Design (vault §3.2, decision 38):
   * ONE Morris on the pooled space: Unit identity (path B) and the structural variant enter as
     categorical factors, so the SA covers every Unit and variant without repeating per Unit.
   * Morris groups from the space file (soil_state, porewater, climate_water) move together.
-  * num_levels = 6: the grid {0, .2, .4, .6, .8, 1} reaches all 6 Units and all 4 variants.
+  * num_levels = 6: the grid {0, .2, .4, .6, .8, 1} reaches all 6 Units and both variants (V0, V1).
   * Retention (decision 39): mu* >= 10 % of the largest mu*; decision 41: union over the
     screened outputs (RP1 and run total), see retained_union().
   * Output: net CDR of RP1 (the credited window) by default; any results-table column works

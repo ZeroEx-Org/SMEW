@@ -811,7 +811,8 @@ def sec_k(name, T_K, a_H, pCO2=None):
     return k
 
 #------------------------------------------------------------------------------
- # carbonate speciation [Stumm and Morgan, 1996]
+ # carbonate speciation: temperature-dependent k1, k2, k_w, k_H; coefficients as in
+ # phreeqc.dat (framework: Stumm and Morgan, 1996)
 
 def K_C(T_K,conv_mol):
     

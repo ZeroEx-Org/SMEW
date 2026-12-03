@@ -24,6 +24,19 @@ pip install smew
 - `Exp_data`: contains the experimental data obtained from the various publications through a web plot digitizer (https://apps.automeris.io/wpd/)
 - `pyeto`: contains the Python codes to estimate the potential evapotranspiration (Mark Richards, https://pyeto.readthedocs.io/en/latest/index.html)
 
+- `tests`: regression gates and golden masters (plain scripts, run with the repo venv; see `CLAUDE.md`)
+- `uncertainty`: Monte Carlo and sensitivity-analysis wrapper (parameter spaces, runner, Morris, Sobol)
+- `wrappers_postprocessing`, `Projects`: field-data workflow (data sheet → `run_SMEW`)
+
+# Development branch (`zeroex_dev`)
+
+Beyond the published model, this branch adds opt-in modules. With every switch off, the published benchmark results are reproduced bit for bit:
+
+- Activity coefficients (`gamma_on`), temperature-dependent carbonate and Al constants, a mass-balance ledger (`smew.ledger`) and a CDR ledger (`smew.cdr`)
+- Secondary minerals: Al(OH)3, gibbsite, SiO2(a), kaolinite, ferrihydrite/goethite, carbonates (`sec_phases`, `carb_scheme`, `fe_mode`)
+- RothC soil organic carbon with a predicted soil CO2 (`smew.rothc`, `run_SMEW(som_model="rothc")`)
+- A light mineral-N budget with nitrification acidity (`nitrogen=`)
+- Pore-based wet surface, van Genuchten water balance and soil-rock porosity (`xi_mode`, `wrc`, `porosity_mix`)
 
 # Jupyter notebooks
 

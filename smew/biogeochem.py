@@ -1070,8 +1070,7 @@ def _initial_state(p, f0, pH_in, conc_in, f_CEC_in, Si_in, CaCO3_in, MgCO3_in,
         # anions (mol_c/l)
         An = 2 * Mg + 2 * Ca + Na + K - Alk                    # [mol_c/l]
         if An < 0:
-            print(An)
-            raise ValueError("Not enough cations for this alkalinity")
+            raise ValueError(f"Not enough cations for this alkalinity (An = {An:.6g} mol_c/l)")
 
         # aluminium speciation
         K1, K2, K3, K4 = f0.K1, f0.K2, f0.K3, f0.K4
@@ -2872,7 +2871,23 @@ def step(state, params, now, prev, dt, post_application=True, rock_now=None,
 def biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil, pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in, M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in, diss_f, dt, conv_Al, conv_mol, keyword_add, *, max_substeps=MAX_SUBSTEPS, gamma_on=False, gamma_picard=0, mu_ref_CEC=activity.MU_REF_CEC, mg_phase="magnesite", pH_method="solution", reapply=None, ic_al_cap=None, ic_al_hold="totals", sec_phases=(), sec_A_seed=None, fe_mode="tracer", carb_scheme="legacy", sec_M0=None, plant_f=None, sec_rate_mult=None, sec_si_threshold=None, D_co2=None, Z_CO2=None, xi_mode="linear", mix_alpha=1.0, pore_model=None, roughness="b20", lambda0=None, mix_form="geometric", nitrogen=None):
     '''Run the soil biogeochemistry over the whole forcing series.
 
-    !!! Fe not modeled !!! -> set to zero to make the model run!!
+    Fe is carried in the 7th stoichiometry column; its chemistry is set by fe_mode
+    ("tracer" default: counted and drained only; "oxic": Fe(III), precipitates with
+    Fe(OH)3(a) in sec_phases; "reduced": Fe2+ counted in alkalinity).
+
+    Keyword-only switches, all off/legacy by default and bit-identical there:
+      gamma_on, gamma_picard, mu_ref_CEC  activity coefficients (F4)
+      mg_phase, pH_method, reapply        Mg carbonate, input-pH solution, second application
+      ic_al_cap, ic_al_hold               initial Al cap (S1.0)
+      sec_phases, sec_A_seed, sec_M0, sec_rate_mult, sec_si_threshold, carb_scheme
+                                          secondary minerals (S1-S4)
+      plant_f                             measured tissue contents [Ca, Mg, K, Si] g/g
+      D_co2, Z_CO2                        soil-CO2 closure overrides from smew.rothc (item 7)
+      xi_mode, mix_alpha, mix_form, pore_model, roughness, lambda0
+                                          wet surface and roughness (item 1)
+      nitrogen                            light mineral-N budget (item 8)
+      max_substeps                        sub-stepping depth of the fallback ladder
+    Each is described below or at its validation in _resolve_params.
 
     The 34-argument signature is unchanged and the returned series are unchanged.
     Internally this is now a loop over `step`, against one `SoilParams` resolved

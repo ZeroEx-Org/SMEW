@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 import numpy as np
 import smew
 
@@ -10,10 +11,11 @@ def mineral_weathering(mineral, Tk, Omega, H, Al, conv_mol, conv_Al):
     :param Tk: temperature in Kelvin
     :param conv_mol: conversion factor
     :param Omega: saturation index
-    :param H: H+ concentration
-    :param Al: Al concentration
+    :param H: H+ activity (concentration x gamma_H when gamma_on, else the concentration)
+    :param Al: Al3+ activity (likewise)
 
-    Important: Currently working with concentrations, not activities!
+    biogeochem passes activities when gamma_on=True and concentrations otherwise
+    (gamma = 1); the rate law itself is written on activities.
     '''
 
     # All values are from KINEC dataset

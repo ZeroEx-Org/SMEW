@@ -10,6 +10,11 @@ the reference commit?" -- and need a stored reference to answer it. This module
 answers an invariant question -- "does this run conserve mass?" -- and needs no
 reference at all, because the right answer is known in advance: zero.
 
+NOTE (2026-12-03): `biogeochem.py:NNN` references below are line numbers of the
+pre-F1 biogeochem.py (commit 94ba4ab era). The same balances now live in
+biogeochem._step_once (explicit totals, Alk_tot definition) and the freeze
+handling in biogeochem_balance; the physics they point to is unchanged.
+
 That makes it the only check here that keeps working as new processes are added.
 Every new source or sink becomes one more named row, and the total still has to
 balance.
@@ -1006,7 +1011,7 @@ def report(led, terms=True):
 
     ai = led["identities"]["alkalinity_definition"]
     out.append("")
-    out.append(f"alkalinity definition (biogeochem.py:400) holds to "
+    out.append(f"alkalinity definition (biogeochem._step_once) holds to "
                f"{ai['rel']:.2e} relative (step 0: {ai['at_step_0']:.3e})")
 
     c = led["charge"]
