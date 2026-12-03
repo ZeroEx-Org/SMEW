@@ -27,25 +27,20 @@ Thumbs.db
 *.log
 
 # –– doc files –––
-docs/
+# only the release guide is tracked (reference PDFs stay local)
+docs/*
+!docs/SMEW_Complete_Guide.md
 
 # --- images --- avoid committing large images
 *.png
 *.jpg
 *.jpeg
+!images/*.png
 
-# -- dev and test folder --
-# tests/ is tracked; its scratch files are listed in tests/.gitignore
-tests/s0_out/
-
-# --- project case studies ---
-# Committed: scripts, notebooks, data sheets. Never committed: field data and
-# model outputs. Each project keeps them in these two folders.
-Projects/*/Field_data/
-Projects/*/runs/
+# --- template runs: figures written by Templates/Run_SMEW_template.ipynb ---
+Templates/output/
 *.pkl
 *.npz
-!tests/golden/**/*.npz
 # Excel lock files
 ~$*
 
@@ -53,5 +48,3 @@ Projects/*/runs/
 .claude/worktrees/
 .claude/settings.local.json
 
-# MOMBAK plotting / field-vs-model comparison scripts: local only
-Projects/MOMBAK/*.py

@@ -1,10 +1,12 @@
+# SMEW model
 numpy
 pandas
 scipy
-dill
-matplotlib
 numba
+matplotlib
+dill
+# wrappers_postprocessing and Templates (xlsx and YAML inputs)
 openpyxl
 pyyaml
-SALib
-scikit-learn
+# notebooks (Examples_Experiments, Templates)
+jupyter
