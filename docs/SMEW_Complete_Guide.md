@@ -26,6 +26,7 @@
 | 9 | [Worked example: lab report → CDR](#9-worked-example-lab-report--cdr) ✅ | Parsing inputs, running, computing CDR |
 | 12 | [Troubleshooting](#12-troubleshooting) | Errors and what they mean |
 | 13 | [Caveats and limitations](#13-caveats-and-limitations) | Simplifications, probable bugs, dead code |
+| 14 | [Running SMEW without the wrapper](#14-running-smew-without-the-wrapper-) | The pipeline as one runnable script |
 
 ---
 
@@ -734,28 +735,91 @@ data = wp.run_SMEW(name, inp, seed=1, interpolate_frozen=False,
 
 `K_sp` (ignored by `Omega_sil`); `SoilParams.Fe` and `.k_v`; the `D` argument of `biogeochem_balance` (recomputed inside unless `D_co2` is given); `weathering.sil_Wr`/`sil_Omega` and the duplicate `weathering_kinec.carb_W`; `Irr`; two separate parameter sets for amorphous silica (`sio2(a,gl)` primary, `SiO2(a)` secondary) and for magnesite/nesquehonite solubility (legacy vs secondary table).
 
-# minimal pipeline (library level)
-t = np.arange(0, t_end, dt); conv_mol, conv_Al = 1e6, 1e3
-temp_air, temp_soil, tmin, tmax = smew.temp(lat_rad, T_av, T_yr, T_d, Zr, t_end, dt, day1)
-ET0  = smew.ET0(lat_rad, alt, temp_air, temp_soil, tmin, tmax, wind, albedo, Zr, coastal, t_end, dt, day1)
+---
+
+## 14. Running SMEW without the wrapper ✅
+
+The wrapper (`run_SMEW`, §9) does all of this for you from a data sheet. This section is for running the model
+directly from Python, e.g. for lab experiments or to change a stage. It is the same pipeline as
+`Examples_v_release/Example.ipynb`, as one script that runs from the repository root (1 year, ≈ 15 s; ✅ pH 6.0 → 8.5).
+
+**What happens, in order.** Each stage returns time series on the same time vector `t`, and later stages use the
+earlier ones:
+
+| Stage | Function | Gives |
+|---|---|---|
+| Weather | `smew.temp`, `smew.ET0`, `smew.rain_stoc` | Air and soil temperature, reference evapotranspiration, stochastic rain |
+| Plants | `smew.veg` | Above-ground biomass `v` |
+| Water | `smew.moisture_balance` | Soil moisture `s`, infiltration `I`, leaching `L`, transpiration `T`, porosity `n` |
+| Soil CO₂ source | `smew.respiration` (or `smew.rothc`) | Heterotrophic and root respiration, gas diffusivity `D` |
+| Initial chemistry | `smew.f_CEC_to_conc` | Starting solution and exchange constants from pH and CEC fractions |
+| Chemistry and rock | `smew.biogeochem_balance` | The output dict: pH, alkalinity, ions, CEC fractions, rock mass, Ω … (§7) |
+| CO₂ removal | `smew.cdr.build`, `cdr.compare` | Alkalinity budget and CO₂ removed (§8) |
+
+```python
+import numpy as np
+import smew
+from smew import cdr
+
+# --- 1. Time and units -------------------------------------------------------
+t_end, dt = 365, 1/144                 # [d] run length; time step (10 min)
+t = np.arange(0, t_end, dt)
+conv_mol, conv_Al = 1e6, 1e3           # mol -> umol (most species), mol -> nmol (Al)
+
+# --- 2. Site inputs ----------------------------------------------------------
+# climate
+lat, alt, albedo, coastal, day1 = np.radians(40), 33, 0.25, False, 1   # latitude in RADIANS
+T_av, T_yr, T_d = 13, 11, 5            # [degC] mean, yearly and daily amplitude
+wind = np.ones(len(t))                 # [m/s]
+lamda, alfa = 0.3, 0.008               # rain: storms per day [1/d], mean depth [m]
+# soil
+soil, Zr, rho_bulk, s_in = "loam", 0.3, 1.2e6, 0.5    # texture, depth [m], [g/m3], moisture [-]
+SOC_in = rho_bulk * 1.0 / 100          # [gOC/m3] from SOC = 1 %
+ADD, CO2_air_in = 1, 10 * smew.CO2_atm(conv_mol)      # litter [gOC/m2/d]; target soil CO2
+pH_in = 6.0
+CEC_tot = 10 * 1e-5 * rho_bulk * Zr * conv_mol        # 10 mmol_c/100 g -> [mol_c * conv_mol]
+f_CEC_in = np.array([0.60, 0.15, 0.04, 0.01, 0.10, 0.10])  # Ca, Mg, K, Na, Al, H; sums to 1
+Si_in, CaCO3_in, MgCO3_in = 0, 0, 0
+# plants
+v_in, T_v, k_v, t0_v, RAI, root_d = 10, 120, 1000, 0, 10, 4e-4   # v_in > 0, or no plants at all
+# rock (parallel arrays: one entry per mineral / per grain-size class)
+M_rock_in, t_app, diss_f = 4000, 0, 1  # [g/m2] (40 t/ha), day applied, rate factor
+mineral, rock_f_in = ["forsterite"], np.array([0.9])  # names + mass fractions; rest is inert
+d_in = np.array([10, 50, 100]) * 1e-6  # [m] grain diameters
+psd_perc_in = np.array([0.2, 0.5, 0.3])  # fraction of mass per class, sums to 1
+SSA_in = np.nan                        # [m2/g]; nan = estimate from grain size
+
+# --- 3. Pipeline: each stage returns time series on t ------------------------
+temp_air, temp_soil, tmin, tmax = smew.temp(lat, T_av, T_yr, T_d, Zr, t_end, dt, day1)
+ET0  = smew.ET0(lat, alt, temp_air, temp_soil, tmin, tmax, wind, albedo, Zr, coastal, t_end, dt, day1)
 rain = smew.rain_stoc(lamda, alfa, t_end, dt, seed=1)
-v    = smew.veg(v_in, T_v, k_v, t0_v, temp_soil, dt)                      # v_in > 0
+v    = smew.veg(v_in, T_v, k_v, t0_v, temp_soil, dt)
 s, s_w, s_i, I, L, T, E, Q, Irr, n = smew.moisture_balance(rain, Zr, soil, ET0, v, k_v, 1, s_in, t_end, dt)
 SOC, r_het, r_aut, D = smew.respiration(ADD, SOC_in, CO2_air_in, 1, soil, s, v, k_v, Zr, temp_soil, dt, conv_mol)
-# or: SOC, r_het, r_aut, D, info = smew.rothc(SOC_in, clay, temp_soil, s, v, k_v, Zr, soil, dt, conv_mol, diffusivity="SWLR", Cm=0.6)
-#     then pass D_co2=D, Z_CO2=info["Z_CO2"] to biogeochem_balance
 conc_in, K_CEC = smew.f_CEC_to_conc(f_CEC_in, pH_in, soil, conv_mol, conv_Al, T_K=temp_soil[0] + 273.15)
 data = smew.biogeochem_balance(n, s, L, T, I, v, k_v, RAI, root_d, Zr, r_het, r_aut, D, temp_soil,
                                pH_in, conc_in, f_CEC_in, K_CEC, CEC_tot, Si_in, CaCO3_in, MgCO3_in,
                                M_rock_in, t_app, mineral, rock_f_in, d_in, psd_perc_in, SSA_in,
-                               diss_f, dt, conv_Al, conv_mol, keyword_add)
-from smew import cdr; c = cdr.build(data)
+                               diss_f, dt, conv_Al, conv_mol, keyword_add=1)
+
+# --- 4. Results ---------------------------------------------------------------
+print("pH:", data["pH"][0], "->", data["pH"][-1])
+budget = cdr.build(data)               # for a CO2 number: cdr.compare(cdr.build(treated), cdr.build(control))
 ```
 
-- **`f_CEC_in` order:** Ca, Mg, K, Na, Al, H; sums to 1.
-- **Units:** latitude in radians; grain diameters in m (µm in the sheet); rain in m per step; dose in g/m² (1 t/ha = 100); CEC in mmol_c/100 g in the sheet; Al outputs in nmol/L.
-- **Texture names safe for both lookups (8):** `sand`, `loamy sand`, `sandy loam`, `loam`, `silt`, `clay loam`, `silty clay`, `clay`.
-- **CDR:** always `compare(treated, control)`; mol/m² × 0.440095 = t CO₂/ha; use raw (non-interpolated) output.
+**Predicting soil CO₂ instead of prescribing it (RothC, optional).** Replace the `smew.respiration` line with
+`SOC, r_het, r_aut, D, info = smew.rothc(SOC_in, clay, temp_soil, s, v, k_v, Zr, soil, dt, conv_mol, diffusivity="SWLR", Cm=0.6)`
+(`clay` in %), and add `D_co2=D, Z_CO2=info["Z_CO2"]` to the `biogeochem_balance` call. See §4.4.
+
+**Rules that avoid most errors.**
+
+- **CEC fractions** `f_CEC_in`: order Ca, Mg, K, Na, Al, H; they must sum to 1.
+- **Units:** latitude in radians; grain diameters in m (µm in the data sheet); rain in m; rock dose in g/m²
+  (1 t/ha = 100 g/m²); `CEC_tot` converted from mmol_c/100 g as above; Al outputs in nmol/L, other ions in µmol/L.
+- **Texture names** accepted by every lookup (8): `sand`, `loamy sand`, `sandy loam`, `loam`, `silt`, `clay loam`,
+  `silty clay`, `clay`.
+- **CO₂ removal** is always treated − control, `cdr.compare(cdr.build(treated), cdr.build(control))`, on raw
+  (non-interpolated) output. mol/m² × 0.440095 = t CO₂/ha.
 
 ---
 
